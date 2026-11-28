@@ -1,72 +1,91 @@
-# Graph model: nodes, branches, rail and tunnels
+# Graph model: nodes, flow and branches
 
-**Mockups:** [`mockups/rail-if-in-loop.png`](mockups/rail-if-in-loop.png) (rail, tunnels, end markers),
-[`mockups/rail-routed-if-in-loop.png`](mockups/rail-routed-if-in-loop.png) (branch routing through tunnels).
+**Mockups (normative):** [`mockups/flow-ports-node-anatomy.png`](mockups/flow-ports-node-anatomy.png) (node body:
+title, capability, flow, data — step, `if`, `for each`, `parallel`) and
+[`mockups/flow-ports-if-else.png`](mockups/flow-ports-if-else.png) (an `if` / `else` with flow and data drawn). SVG
+sources sit next to them. The App matches these images: section order, port placement, labels and colours.
+
+Earlier states are kept as tags: `draft/graph-model-containers` (containers and bands) and
+`draft/graph-model-tunnels` (rail, tunnels and end markers; PR #110 at `4153c47`). The rail / tunnel mockups in
+`mockups/` (`rail-*`, `tunnels-*`) are superseded.
 
 ## Vocabulary
 
 | Word | Meaning |
 | --- | --- |
-| **Node** | Anything that runs or decides: a step (capability call or transform) or a control node (`if`, `loop`, `parallel`). |
-| **Port** | A named, typed input or output of a node. Types come from JSON Schema; `unknown` when they can't be known. |
-| **Branch** | A connection from one output port to one input port. It carries one value — a property, a sub-object or a whole node output — and nothing else. In the manifest it's a `$ref` in the target node's `input`. **The only kind of line.** |
-| **Rail** | The neutral grey tube drawn left to right from Inputs through the root steps to Outputs. A node on the rail runs; a node off it is detached (badged, never runs). |
-| **Tunnel** | A painted tube on or beside the rail: the rail itself, an `if` side (`then` / `else`), a `parallel` path, or a loop body. Tunnels show what runs; they carry nothing and are never configured or connected to. |
-| **End marker** | One per `if` side, `parallel` path, or loop. A small label (`end then`, `end else`, `end path N`, `end loop`) at the tunnel edge where that side stops. Drawn in the App, not stored. No ports; dragging it changes scope. |
+| **Node** | Anything that runs or decides: a step (capability call or transform) or a control node (`if`, `loop`, `parallel`). The execution's `Inputs` and `Outputs` are drawn as nodes too. |
+| **Port** | A named handle on a node's edge: inputs on the left, outputs on the right. Every port has the same round handle. A node has **flow ports** (order) and **data ports** (values). |
+| **Flow port** | Drives order only, carries nothing. In: `do`. Out: `then` (every node), `else` (`if`), `each` (loops), `path N` (`parallel`). |
+| **Data port** | A named, typed value. Types come from JSON Schema; `unknown` when they can't be known. |
+| **Flow line** | A connection from a flow out to a flow in: "*A* **then** → **do** *B*". Derived from the manifest tree (list order and nesting); never stored as such. |
+| **Branch** | A connection from a data output to a data input. It carries one value. In the manifest it's a `$ref` in the target node's `input`. Never implies order. |
+| **Join** | A `do` port that receives the flow lines of every side of one `if`, or every path of one `parallel`. |
 
-Not used: edge, arm, route, pill, level, line, band, container.
+Not used: rail, tunnel, end marker, edge, arm, route, pill, band, container, `next`, `run`.
 
 ## Principles
 
-1. **Every line is data.** A branch carries a value from one port to another. Nothing else is drawn as a line.
-2. **Tunnels show control.** A node runs under a control because it sits inside its tunnel, not because something is
-   connected to it, so a node with only literal inputs can still run on one side or once per item.
+1. **Two channels, never mixed.** Flow lines say what runs after what; branches say which value goes where. A node
+   that reads nothing still has a visible place in the flow; a branch never makes a node run.
+2. **Flow is the manifest tree.** List order is `then` → `do`; nesting is `then` / `else` / `each` / `path N`. The
+   App draws flow from the tree and edits the tree when flow lines are drawn; no new manifest field stores flow.
 3. **No code sees ambient state.** A capability step, a transform script, an `if` condition: each sees only its
-   `input` — the values its branches and literals bind. State is the engine's record (where `$ref`s resolve, what's
-   stored and resumed), not a scope. If it isn't connected, it isn't visible.
-4. **Schemas are built by connecting.** Control nodes and transforms have multi-cardinal inputs: every branch you
+   `input` — the values its branches and literals bind. If it isn't connected, it isn't visible.
+4. **Schemas are built by connecting.** `if` conditions and transforms have multi-cardinal inputs: every branch you
    connect adds a typed port, and the ports together are the node's `accepts`.
-5. **Today's executor stays.** The manifest is a tree: nesting is the tunnel, list order is run order.
+5. **Today's executor stays.** The tree executor, loop arrays, merge ports and the run record are unchanged.
 
-## App canvas: rail, tunnels and branches
+## Node anatomy
 
-The visible tunnels are an SVG overlay (`RailVisualLayer` from `computeRailVisualLayer` in `packages/app`). The layer
-has `pointer-events: none` (`data-testid="ecp-rail-layer"`). **`ecp-tunnel` nodes** stay in the React Flow document
-for membership only: transparent, no border, not the painted tunnels. Drop targets and the detached **disconnected**
-badge still use them.
+Every node body has four parts, top to bottom (see the anatomy mockup):
 
-| Tunnel | Colour | Texture | Meaning |
-| --- | --- | --- | --- |
-| Rail | grey | plain tube | runs in order (`ecp-rail-root`; loop bodies off the main row get `ecp-rail-loop-<id>`) |
-| Loop | indigo | diagonal stripes, dashed edge, ↻ title | repeats |
-| `if` sides | green `then` / red `else` | solid tubes | one of two |
-| `parallel` paths | blue | solid tubes, `path N` label | all at once |
+1. **Title** — the node's label (bold; editable in the panel). Control nodes prefix an icon: `⑂` if, `↻` loop,
+   `⇉` parallel.
+2. **Capability and definition** — the capability id in a small monospace line (`@acme/warehouse.pickFast`; control
+   nodes show `core · if`, `core · for each`, `core · for`, `core · parallel`), then one line of definition in a
+   fainter colour: the capability's description for a step, the condition for an `if`, the settings for a loop
+   (`concurrency 2 · on error: stop`) or a `parallel` (`max concurrency 2`).
+3. **FLOW** — a thin divider labelled `FLOW`, then one row per flow port: `do` on the left, the outs on the right.
+4. **DATA** — a divider labelled `DATA`, then the data ports: inputs left (`name: Type`, a literal shown inline as
+   `= value`), outputs right. Multi-cardinal nodes end with an empty port (hollow handle, italic
+   `+ connect to add an input`). A node with no data ports has no DATA section (`parallel`).
 
-Tunnels run continuously from node to node and are at least as tall as the nodes in them, so every port sits inside
-a tunnel. Each `if` side or `parallel` path is one shape: a neck leaves the control node's port and opens to the full
-height of the side. Side labels sit **outside** their tunnel (`then` and each `path N` above, `else` below); end marker
-labels sit **inside** the tunnel edge. Full-height grey **joins** carry each side back into the parent rail before the
-next node.
+Colours: flow handles light grey; `then` / `else` handles on an `if` green / red, `each` indigo. Data inputs cyan,
+outputs yellow. Loop nodes have an indigo border, other control nodes a slate border. Flow lines are thick (3 px) and
+grey; a flow line on an `if` side is tinted with that side's colour (green / red) up to and including the line into
+the join, and a loop body's lines are indigo. Branches are thin (1.6 px) cyan.
 
-**End markers** are `ecp-end` React Flow nodes (ids `end:<structureId>:<side>` with `then`, `else`, `path-N`, or
-`loop`). They are not stored. **`alignEndMarkersToBandEdges`** places them just inside the tunnel edge (`END_MARKER_INSET`):
-`then`, upper paths and `end loop` on the top edge; `else` and the last path on the bottom edge.
-Releasing a drag calls **`applyMarkerSnap`** once: nodes whose centres the marker crossed move into or out of that side,
-path, or loop body (one undo step). Dragging a node into a tunnel uses the same reparent rules (one undo step). End
-markers have no context menu, are not selectable, and have no panel. Delete does not remove a marker.
+## Flow
 
-**Branches** run through the tunnels between their two ports, using the tunnels' curves: along a side, under its end
-label, round the join and along the rail. Branches sharing a tunnel run side by side on evenly spaced lanes
-(`BRANCH_LANE_SPACING`); a merge port's branches arrive as matching curves. `computeBranchRoutes` returns the middle of
-each path; `EcpDataEdge` anchors it on React Flow's port positions with `composeBranchPath`, curving into the target
-port over `BRANCH_ENTRY_CURVE`. A branch touching a detached node is drawn as a plain curve.
+| Node | In | Out |
+| --- | --- | --- |
+| Step (capability or transform) | `do` | `then` |
+| `if` | `do` | `then`, `else` — each starts one side; **no `then` after the `if` itself** |
+| `loop` (for each / for) | `do` | `each` (starts the body, once per item / round), `then` (after the last item) |
+| `parallel` | `do` | `path 1` … `path N` — each starts one path; no `then` |
+| `Inputs` | — | `then` |
+| `Outputs` | `do` | — |
+
+- **Chains.** A node's `then` → the next node's `do` is the manifest's list order. One `then` feeds at most one `do`.
+- **Sides rejoin.** The last node of every `if` side (or `parallel` path) flows into the **same** `do`: the join,
+  the node after the `if` in the manifest. The join shows `do (join)`. If the `if` is the last node of its list, no
+  side has a successor and every side ends there.
+- **Empty side.** An `if` without an `else` side wires `else` straight to the join ("else → do Ship" = skip). An
+  empty `then` is the same with `then` (allowed and saveable; validation keeps flagging an empty `then` list as today).
+- **Refused:** one side rejoining while another dead-ends (the engine has no early exit); sides of one `if`
+  joining different nodes; a join fed from anything other than the ends of all sides of one `if` / `parallel`; a
+  second line out of one `then`.
+- **Loops.** The body chain starts at `each` and ends at its last node (no line back). The loop's `then` continues
+  after the loop. A body's last `then` never joins anything outside the loop.
+- **Detached.** A node with no line into its `do` is detached (manifest `detached`, `ECP_NODE_DETACHED`): it never
+  runs and shows the detached badge. Its `do` handle is the way back in.
 
 ## Nodes
 
 ### Step
 
-A capability step's ports come from the plugin's `accepts` / `returns` (fixed). A transform step's inputs are
-multi-cardinal (its `accepts` is what you connect); its outputs are its `returns`.
+A capability step's data ports come from the plugin's `accepts` / `returns` (fixed). A transform step's data inputs
+are multi-cardinal (its `accepts` is what you connect); its outputs are its `returns`.
 
 ### `if`
 
@@ -78,18 +97,16 @@ multi-cardinal (its `accepts` is what you connect); its outputs are its `returns
   "accepts": { "type": "object", "properties": { "order": { "type": "object" } }, "required": ["order"] },
   "input": { "order": { "$ref": "state.order" } },
   "expression": "input.order.speed === 'express'",   // or "script": { "lang": "js", "source": "return …" }
-  "as": "express",                                   // set by the App when something inside reads a then / else port
   "then": [ /* nodes */ ],
   "else": [ /* nodes, optional */ ]
 }
 ```
 
-- **Inputs:** multi-cardinal; they define `accepts`.
+- **Data inputs:** multi-cardinal; they define `accepts` and are what the condition sees.
+- **No data outputs.** The `then` / `else` data outputs (and the `if`'s `as`) are removed: a node on a side reads
+  values from where they come from (`{ "$ref": "state.order" }`), since the flow already shows it runs on that side.
 - **Condition:** `expression` or `script` over `input`, returning a boolean. `true` runs `then`; `false`, a throw, a
   missing optional input or a non-boolean runs `else` (the run record says why).
-- **Outputs:** `then` and `else`, each carrying the inputs with the same types. A node inside reads them with
-  `{ "$ref": "state.express.order" }`; they exist only inside the tunnel.
-- **Tunnels:** green `then` and red `else` tubes, each with an end marker; joins merge back into the rail.
 
 ### `loop`
 
@@ -106,150 +123,124 @@ multi-cardinal (its `accepts` is what you connect); its outputs are its `returns
 }
 ```
 
-- **Outputs inside:** `item` and `index` (forEach) or `index` (for).
-- **Tunnel:** indigo striped loop region around the body; its `end loop` marker sits inside the region's top edge,
-  after the body.
-- **`while` is retired for now.** `for` runs exactly `count` times; there is no condition.
+- **Data:** in `items: T[]` (for each) or `count: integer` (for); out `item: T` and `index: integer` (for each) or
+  `index` (for). The outputs are readable only by nodes in the body.
+- **Flow:** `each` starts the body, `then` continues after the loop. `each` and `item` are different channels: a body
+  node that ignores the item (a `for` body, a literal-only first step, a poll) still enters through `each`.
+- **`while` stays retired.** `for` runs exactly `count` times.
 
 ### `parallel`
 
 ```jsonc
-{ "type": "parallel", "id": "research", "accepts": { }, "input": { }, "as": "query",
-  "paths": [ [ /* nodes */ ], [ /* nodes */ ] ], "maxConcurrency": 2 }
+{ "type": "parallel", "id": "research", "paths": [ [ /* nodes */ ], [ /* nodes */ ] ], "maxConcurrency": 2 }
 ```
 
-- **Outputs:** one per path, each carrying the inputs (as for `if`). No inputs → no outputs; it just starts its paths.
-- **Tunnels:** one blue tube per path, labelled `path 1`, `path 2`, … in the same style as `then` / `else`, each with
-  its own end marker; joins merge back into the rail.
+- **Flow only:** `do` in, `path 1` … `path N` out; the paths rejoin at one `do`, which runs after every path.
+- **No data.** `accepts`, `input` and `as` are removed from `parallel` (they only existed to pass values through).
 
-### End markers
+## Reading values across flow
 
-- Each `if` side, each `parallel` path, and each loop has exactly one end marker, created and removed with its control
-  node. They are not stored in the manifest.
-- They have no ports and carry no data. Branches run under the end label through the tunnel; nothing connects to a
-  marker.
-
-## Branches across a tunnel's end
-
-The end marker carries no data; what crosses the tunnel mouth is decided by the branch:
-
-| Leaving | A branch from a node inside to a node after the marker carries |
+| Reading after | A branch from a node inside to a node after carries |
 | --- | --- |
 | `parallel` | the value, definitely present (every path ran) |
-| `if` | the value, possibly missing (the other side may have run) — so the reader needs a **merge port** or `optional` + `fallback` |
-| `loop` | **an array**: one entry per item / round, in order (`T` → `T[]`; `null` for an item that failed with `onError: "continue"`). Nested loops give `T[][]`. A `for` with `count: 0` gives `[]`, so the value is always present. |
+| `if` | the value, possibly missing — the reader needs a **merge port** or `optional` + `fallback` |
+| `loop` | **an array**: one entry per item / round, in order (`T` → `T[]`; `null` where the writer didn't run or failed with `onError: "continue"`). Nested loops give `T[][]`. A `for` with `count: 0` gives `[]`. |
 
-**Merge port:** one input port may take one branch from each side of the same `if`. In the manifest `$ref` takes a
-list, and the engine resolves it to **the one value whose side ran**, so the node receives a single value, never an
-array:
+**Merge port:** one data input may take one branch from each side of the same `if` (`pick: Pick (2 branches)` in the
+mockup). In the manifest `$ref` takes a list; the engine resolves it to **the one value whose side ran**:
 
 ```jsonc
 "input": { "pick": { "$ref": ["state.pick_fast.pick", "state.pick_standard.pick"] } }
 ```
 
-- "Whose side ran" means the writer committed a value, not that the value is non-null: a step that returns `null`
-  on the side that ran still gives `null`.
-- Validation proves the refs come from different sides of the same `if` (directly, or of nested `if`s inside it), so
-  at most one is ever present. When every side contributes, the port is definite; otherwise it needs `optional` +
-  `fallback`. The port's type is the union of the sources.
-- Refs that could both be present (two paths of a `parallel`, or two nodes on the same side) are refused: there'd be
-  no single right value.
+Unchanged from the tunnels state: "whose side ran" means the writer committed a value; validation proves the refs come
+from different sides of the same `if` (`ECP_REF_AMBIGUOUS` otherwise); every side contributing → definite, else
+`optional` + `fallback`; the port's type is the union of the sources.
 
-## Multi-cardinal ports
+A branch is refused when the reader runs before the writer in the flow, or reads the other side of an `if`, another
+path, or a loop's `item` / `index` from outside the body.
 
-- A control node or transform shows its connected input ports plus one empty port below them. Connecting a branch to
-  the empty port adds a property to `accepts` (named after the source port, typed from it, renamable) and the `$ref`
-  to `input`, and a new empty port appears.
-- Deleting the branch removes the binding; removing the port removes the property.
-- Capability steps don't have them: their `accepts` comes from the plugin.
+## App: editing
 
-## App: one control node
+- **Draw a flow line** from a `then` / `else` / `each` / `path N` out to a `do`: moves the target node (and the chain
+  after it, up to the end of its list) to that place in the tree. Drawing into a node's `do` that already has a line
+  replaces it. One edit, one undo. Lines that would break the join rules are refused while dragging.
+- **Delete a flow line:** the target node and the chain after it become detached.
+- **Auto-flow from data:** connecting a branch into a node whose `do` has no line also places it right after the
+  branch's source (Inputs: first node; a loop's `item` / `index`: start of the body via `each`). One edit, one undo.
+- **Draw a branch:** as today (types must fit, reader after writer). Merge ports: dropping a second branch on an
+  occupied input appends to the `$ref` list when the sources are on different sides of the same `if`.
+- **Add node** (menu or drop on a flow line) inserts it into the chain at that point.
+- **One control node** with a **Kind** option (if · for each · for · parallel) in the Core group, panel as today
+  (minus `as` and the `if` / `parallel` pass-through outputs). Kind switch: `if` ↔ `parallel` maps `then` / `else` ↔
+  `path 1` / `path 2`; to a loop, the sides or paths become the body in order; from a loop, the body becomes `then` /
+  `path 1`. Inputs that no longer apply are dropped (`parallel`) or kept and flagged.
+- **Wrap a selection** in `if` / `loop` / `parallel`; **Delete** a control node keeps its nodes (spliced into the
+  parent chain in order) or "with its nodes".
+- **Layout:** left to right along flow; `if` sides and `parallel` paths stacked above / below the line between the
+  control node and its join (as in the if / else mockup); a loop body laid out to the right of the loop node between
+  it and the node its `then` feeds.
 
-The App shows **one control node** with a **Kind** option; the manifest keeps separate types (`if`, `loop` with
-`mode`, `parallel`). It sits in the **Core** group of the add-node menu next to transform. Control is run by the
-engine, not a plugin capability. The only code a control node holds is an `if` condition; anything else that needs
-computing (a count, a filtered list, a reshaped value) is a transform node upstream.
+## Changes from `draft/graph-model-tunnels`
 
-**Every kind:** Kind (if · for each · for · parallel), Label, Inputs (ports with name, type from the feeding branch,
-and a branch or a literal; together they're `accepts`). Not exposed: the id (shown read-only), the `as` name (managed
-by the App), end markers (drawn, not in the panel).
-
-| Kind | Inputs | Options | Outputs into the tunnel |
-| --- | --- | --- | --- |
-| **if** | Multi-cardinal | **Condition**: expression or script, checked as you type | `then`, `else`, each carrying the inputs |
-| **for each** | One fixed port, `items` (array) | **Concurrency** (default 1); **On error**: stop, or continue (`null` entries) | `item`, `index` |
-| **for** | One fixed port, `count` (integer; branch or literal) | — | `index` |
-| **parallel** | Multi-cardinal, optional | **Paths** (add / remove, at least 2); **Max concurrency** | `path 1` … `path N`, each carrying the inputs |
-
-Loops have no expression and no pass-through inputs: nodes inside a loop read earlier values directly.
-
-**Switching kind** keeps what still applies:
-
-| From → to | Kept | Dropped / added |
-| --- | --- | --- |
-| if → parallel | inputs | condition dropped; `then` → path 1, `else` → path 2 (or an empty path 2 when there's no `else`; validation flags empty paths) |
-| parallel → if | inputs | path 1 → `then`, path 2 → `else`; condition starts as `true`; refused while there are 3+ paths |
-| if / parallel → for each / for | nodes inside (`then` + `else`, or paths in order) become the body | inputs replaced by `items` / `count`; a branch of the same type is reconnected to it |
-| for each ↔ for | body | `items` ↔ `count`; concurrency and on error only on for each |
-| loop → if | body → `then` | the driver port becomes an ordinary input |
-| loop → parallel | body on path 1 | path 2 starts empty (validation flags it until a node is added); loop driver inputs are dropped |
-
-Branches that no longer fit after a switch stay and are flagged by validation.
-
-## Configuration and actions
-
-- Right-hand panel: the selected node (step; `if`: inputs, condition as expression or script; `loop`: mode, driver,
-  limits; `parallel`: paths, limit). A selected branch shows its two ports and Delete. An end marker has no panel.
-- Delete: a branch removes its `$ref`; a step removes the step; a control node removes the control and its end markers,
-  keeping its nodes (or "with its nodes"). An end marker has no Delete of its own.
-- Wrap a selection in `if` / `loop` / `parallel` (parallel needs two or more nodes, one per path).
-- Drawing a branch is refused when types don't fit or the reader runs before the writer; a node can't read the other
-  side of an `if`, another path, or a loop's item from outside it.
-
-## Changes from the `draft/graph-model-containers` state
-
-| Containers and bands (older App) | Rail and tunnels (today) |
+| Rail and tunnels | Flow ports |
 | --- | --- |
-| Dotted container split into `then` / `else` / path bands | Grey rail; green `then` / red `else` / blue path tubes; indigo striped loop region |
-| Start node on the container's left edge, one `end` per control | Control on the rail; one end marker per side, path, or loop (drawn, not stored) |
-| Loop `end` object: `input.value`, `repeat`, gather `expression` / `script`, `returns`; loop `into` | Removed. A branch leaving a loop carries `T[]` |
-| `while` with post-round `repeat` | Retired; `for` is count-only |
-| Reading after an `if`: `optional` + `fallback` | Merge port (`$ref` list), or `optional` + `fallback` |
-| `accepts` edited as JSON | Multi-cardinal ports build `accepts` (JSON still editable) |
+| Grey rail, green / red / blue tubes, indigo striped loop region | No tubes. Flow lines between `do` / `then` / `else` / `each` / `path N` ports |
+| End markers per side, path and loop; drag to change scope | Removed. Sides rejoin at a join `do`; scope changes by drawing flow lines |
+| Branches routed through tunnels on lanes | Branches drawn as plain curves port to port |
+| `if` / `parallel` outputs carry their inputs (`then: Order`), `as` set by the App | Removed: read the source directly. `parallel` has no data |
+| Node body: title + ports | Title · capability + definition · FLOW · DATA |
 
-Unchanged: `if` with `accepts` / `input` / `expression` | `script` / `then` / `else`; `parallel.paths`; scoped `as` for
-control outputs; conditions over `input` only; `ECP_NODE_DETACHED`; the tree executor.
+Unchanged: `if` with `accepts` / `input` / `expression` | `script` / `then` / `else`; `loop` for / forEach and
+`as`; `parallel.paths`; loop results as arrays; `$ref`-list merge ports; multi-cardinal ports; one control node with
+Kind; Core group; `detached`; the tree executor; the run record and events.
 
 ## Decisions (2026-11-26)
 
 1. A `for` with `count: 0` gives `[]` to readers after the loop.
 2. Merge ports use a `$ref` list; the engine picks the value whose side ran, so the node gets one value.
-3. `parallel` path tubes share one tone and carry `path N` labels styled like `then` / `else`.
+3. *(superseded 2026-11-28: no path tubes)*
 4. The App has one control node with a Kind option (in the Core group); the manifest keeps `if` / `loop` / `parallel`.
    Only `if` holds code (its condition); loops take their driver from a port; computing goes in transform nodes.
 
-## Resolutions (2026-11-26, from the implementation plan)
+## Decisions (2026-11-28)
+
+1. **Flow ports replace the rail, tunnels and end markers.** Same handle style as data ports, in a FLOW section of
+   the node body above DATA.
+2. **Labels read as a sentence:** `do` in; `then` out ("*A* then → do *B*"); `if`: `then` / `else`; loops: `each` /
+   `then`; `parallel`: `path N`.
+3. **`if` and `parallel` have no `then` of their own;** their sides / paths rejoin at one `do` (the join).
+4. **Loops keep `each` and `then`;** `each` (flow) and `item` (data) stay separate, with auto-flow when `item` is
+   connected to an unplaced node.
+5. **`if` and `parallel` lose their pass-through data outputs and `as`;** `parallel` loses `accepts` / `input`.
+6. **Implementation continues on `feature/graph-model`** from `4153c47` (tagged `draft/graph-model-tunnels`):
+   the engine and panel work in that history is kept; the rail / tunnel / marker rendering is removed in its own
+   commits. Returning to the tunnels state is `git checkout draft/graph-model-tunnels`; undoing a step is a revert.
+
+## Resolutions (2026-11-26, from the tunnels implementation plan; still in force)
 
 1. **Every body key leaves a loop as an array.** Both `for` and `forEach` run each round / item on a copy of state;
    when the loop finishes, every key the body wrote (except the loop's own `item` / `index` names) is written to the
-   parent as an array in round order. A round in which the writer didn't run (it sat on the other side of an `if`)
-   or failed with `onError: "continue"` gives `null` at that index. A step that returns `null` also gives `null`;
-   failures stay visible in the run record (`loop.item.error`), not in the value. `create` inside a `for` body is
-   valid (each round has its own copy).
+   parent as an array in round order. A round in which the writer didn't run or failed with `onError: "continue"`
+   gives `null` at that index. `create` inside a `for` body is valid (each round has its own copy).
 2. **`intoErrors` goes** with `into`.
 3. **Resume:** the outermost loop's partial file stores, per finished round / item, the keys it wrote. Resume skips
-   finished rounds and rebuilds the arrays; an interrupted round restarts. Nested loops keep no file. Runs started
-   before this change aren't resumable.
-4. **Events:** `loop.repeat` and `loop.exhausted` go; `loop.round` (for), `loop.start` / `loop.item.*` / `loop.end`
-   (forEach) and `if.select` stay. New error `ECP_REF_AMBIGUOUS` for a `$ref` list whose refs could both be present.
-5. **`as` names** stay hidden: a loop gets one from its id when it's created (nodes inside need it at once); an `if` /
-   `parallel` gets one the first time a node inside reads a `then` / `else` / path port.
+   finished rounds and rebuilds the arrays; an interrupted round restarts.
+4. **Events:** `loop.round` (for), `loop.start` / `loop.item.*` / `loop.end` (forEach) and `if.select`;
+   `ECP_REF_AMBIGUOUS` for a `$ref` list whose refs could both be present.
+5. **`as` names** on loops stay hidden: a loop gets one from its id when it's created. *(`if` / `parallel` `as`
+   removed 2026-11-28.)*
 6. **Wrap in loop** creates a `for` with `count: 1`; switch the Kind to change it.
 7. **Kind switch with several inputs:** the first branch of the right type is reconnected to `items` / `count`; the
    rest stay and validation flags them.
-8. **Merge ports in the App:** dropping a second branch on an occupied port appends to the `$ref` list when the two
-   sources are on different sides of the same `if`, and is refused otherwise; deleting one of two leaves a single
-   `$ref`. The port shows how many branches feed it.
+8. **Merge ports in the App:** see "Reading values across flow".
 9. **The `T[]` cue** is the type on the reading port (`labels: Label[]`), not a label on the branch.
-10. **Core group:** the add-node menu's Core group holds the control node and transform capabilities, found by
-    their manifest (`contract: "step"`, `code: "script"`), not by a hard-coded capability id.
+10. **Core group:** found by manifest (`contract: "step"`, `code: "script"`), not by a hard-coded capability id.
+
+## Open for the implementation plan
+
+- Whether a detached *chain* (several detached nodes linked by flow lines) is stored (e.g. a `detached` entry
+  holding a list) or refused (each detached node stands alone). Recommend one.
+- Exact layout algorithm for joins and nested sides (reuse or replace `tree-layout.ts`).
+- How the removed `if` / `parallel` `as` and `parallel` `accepts` / `input` are rejected (schema vs L2) and migrated in
+  examples and fixtures.
