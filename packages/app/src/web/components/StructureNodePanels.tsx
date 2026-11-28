@@ -12,14 +12,10 @@ import {
   conditionForm,
   parseEndMarkerId,
   setIfAccepts,
-  setIfAs,
   setIfConditionForm,
   setIfConditionText,
   setIfInputBinding,
   setIfLabel,
-  setParallelAccepts,
-  setParallelAs,
-  setParallelInputBinding,
   setParallelLabel,
   setParallelMaxConcurrency,
   appendEmptyParallelPath,
@@ -135,14 +131,6 @@ export function IfPanel(props: StructurePanelProps) {
           }
           onText={(next) => (current) => setIfConditionText(current, node.id, next)}
         />
-        <TextField
-          label="As"
-          testId="if-field-as"
-          value={source?.as ?? ""}
-          editor={editor}
-          placeholder="optional alias of the input"
-          onCommit={(next) => editor.commit("If as", (current) => setIfAs(current, node.id, next))}
-        />
         <EditError editor={editor} />
       </div>
       <IssueList issues={issues} />
@@ -179,29 +167,6 @@ export function ParallelPanel(props: StructurePanelProps) {
           editor={editor}
           onType={(next) => editor.type("Parallel label", (current) => setParallelLabel(current, node.id, next))}
           onCommit={(next) => editor.commit("Parallel label", (current) => setParallelLabel(current, node.id, next))}
-        />
-        <SchemaField
-          label="Accepts"
-          testId="parallel-field-accepts"
-          schema={source?.accepts}
-          editor={editor}
-          onChange={(schema) => (current) => setParallelAccepts(current, node.id, schema)}
-        />
-        <BindingList
-          title="Inputs"
-          testId="parallel-inputs"
-          ports={data.inputs}
-          input={source?.input}
-          editor={editor}
-          onBind={(key, binding) => (current) => setParallelInputBinding(current, node.id, key, binding)}
-        />
-        <TextField
-          label="As"
-          testId="parallel-field-as"
-          value={source?.as ?? ""}
-          editor={editor}
-          placeholder="optional alias of the input"
-          onCommit={(next) => editor.commit("Parallel as", (current) => setParallelAs(current, node.id, next))}
         />
         <TextField
           label="Max concurrency"

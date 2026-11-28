@@ -35,6 +35,31 @@ function load(name: string): ExecutionManifest {
 }
 
 describe("connection-edit", () => {
+  it("connectInput refuses binding into a parallel node", () => {
+    const manifest: ExecutionManifest = {
+      schema: "@executioncontrolprotocol.execution",
+      version: "2.0",
+      steps: [
+        { id: "a", uses: "@executioncontrolprotocol/test.echo", input: { value: "a" }, as: "a" },
+        {
+          type: "parallel",
+          id: "p",
+          paths: [
+            [{ id: "b", uses: "@executioncontrolprotocol/test.echo", input: { value: "b" }, as: "b" }],
+            [{ id: "c", uses: "@executioncontrolprotocol/test.echo", input: { value: "c" }, as: "c" }],
+          ],
+        },
+      ],
+    }
+    const result = connectInput(manifest, {
+      sourceNodeId: "a",
+      sourceHandle: "output",
+      targetStepId: "p",
+      targetHandle: "q",
+    })
+    expect(result.ok).toBe(false)
+  })
+
   it("markers fromExpr data edge is deletable in the encoder output", () => {
     const manifest = load("markers.ecp.json")
     const doc = executionToReactFlow(manifest)

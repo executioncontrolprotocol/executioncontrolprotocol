@@ -3,13 +3,10 @@ import { EXECUTION_ACCEPTS_NODE_ID, isStepNode } from "./io-from-schema.js"
 import { isJsonObject } from "./json-schema.js"
 import { isExprMarker, isScriptMarker, refPathFromValue, refPathsFromValue } from "./markers.js"
 import {
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
   LOOP_COUNT_HANDLE,
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
-  PARALLEL_PATH_HANDLE_PREFIX,
   endMarkerId,
   type ReactFlowEdge,
 } from "./types.js"
@@ -52,12 +49,10 @@ interface ScopeSegment {
   id: string
   side?: "then" | "else"
   index?: number
-  as?: string
 }
 
 interface IfScope {
   id: string
-  as?: string
   thenOrder: number
   elseOrder?: number
 }
@@ -65,7 +60,6 @@ interface IfScope {
 interface ParallelScope {
   id: string
   startOrder: number
-  as?: string
 }
 
 interface LoopScope {
@@ -127,25 +121,23 @@ function walkPlacements(nodes: Node[], state: WalkState): void {
       state.loopStack.pop()
       scope.endOrder = state.order++
     } else if (node.type === "parallel") {
-      state.parallelById.set(node.id, { id: node.id, startOrder: state.order++, ...(node.as ? { as: node.as } : {}) })
-      const asSeg = node.as ? { as: node.as } : {}
+      state.parallelById.set(node.id, { id: node.id, startOrder: state.order++ })
       for (let index = 0; index < node.paths.length; index += 1) {
         const path = node.paths[index]!
-        state.scope.push({ kind: "parallel", id: node.id, index, ...asSeg })
+        state.scope.push({ kind: "parallel", id: node.id, index })
         walkPlacements(path, state)
         state.scope.pop()
       }
     } else if (node.type === "if") {
       const startOrder = state.order++
-      state.ifById.set(node.id, { id: node.id, thenOrder: startOrder, ...(node.as ? { as: node.as } : {}) })
-      const asSeg = node.as ? { as: node.as } : {}
-      state.scope.push({ kind: "if", id: node.id, side: "then", ...asSeg })
+      state.ifById.set(node.id, { id: node.id, thenOrder: startOrder })
+      state.scope.push({ kind: "if", id: node.id, side: "then" })
       walkPlacements(node.then, state)
       state.scope.pop()
       if (node.else) {
         const ifScope = state.ifById.get(node.id)
         if (ifScope) ifScope.elseOrder = state.order
-        state.scope.push({ kind: "if", id: node.id, side: "else", ...asSeg })
+        state.scope.push({ kind: "if", id: node.id, side: "else" })
         walkPlacements(node.else, state)
         state.scope.pop()
       }
@@ -390,23 +382,6 @@ function loopItemSourceId(asKey: string, stack: readonly string[], loopById: Map
   return undefined
 }
 
-function containerAsSourceId(
-  asKey: string,
-  scope: ScopeSegment[],
-): { nodeId: string; handleId: string } | undefined {
-  for (let i = scope.length - 1; i >= 0; i--) {
-    const seg = scope[i]!
-    if (seg.as !== asKey) continue
-    if (seg.kind === "if" && seg.side) {
-      return { nodeId: seg.id, handleId: seg.side === "then" ? IF_THEN_HANDLE : IF_ELSE_HANDLE }
-    }
-    if (seg.kind === "parallel" && seg.index !== undefined) {
-      return { nodeId: seg.id, handleId: `${PARALLEL_PATH_HANDLE_PREFIX}${seg.index + 1}` }
-    }
-  }
-  return undefined
-}
-
 function buildSourceIndex(
   placements: StepPlacement[],
   loopById: Map<string, LoopScope>,
@@ -481,10 +456,6 @@ function buildSourceIndex(
       const itemLoop = loopItemSourceId(asKey, stack, loopById)
       if (itemLoop) return itemLoop
 
-      const readerScope = placements.find((p) => p.step.id === readerId)?.scope ?? []
-      const scoped = containerAsSourceId(asKey, readerScope)
-      if (scoped) return scoped.nodeId
-
       const placementOrder = readerOrder ?? orderById.get(readerId) ?? Number.POSITIVE_INFINITY
       const enclosing = stack.at(-1) ?? (loopById.has(readerId) ? readerId : undefined)
       const resolved = resolveAtOrder(asKey, placementOrder, enclosing, stack)
@@ -537,7 +508,6 @@ function pushReadEdge(
   enclosingStack?: string[],
   bindingPath?: string,
   paramKey?: string,
-  readerScope?: ScopeSegment[],
 ): void {
   const parsed = parseStateRef(statePath)
   if (!parsed) return
@@ -551,8 +521,6 @@ function pushReadEdge(
     sourceHandle = scope
       ? sourceHandleForLoopRead(scope, parsed, ctx.outputPortIdsByStepId, wholeFallback)
       : LOOP_ITEM_HANDLE
-  } else if (containerAsSourceId(parsed.asKey, readerScope ?? [])) {
-    sourceHandle = containerAsSourceId(parsed.asKey, readerScope ?? [])!.handleId
   } else if (wholeFallback) {
     sourceHandle =
       longestPrefixId(parsed.fieldPath, ctx.outputPortIdsByStepId?.get(sourceId)) ?? OUTPUT_HANDLE_ID
@@ -591,14 +559,13 @@ function pushStructureInputEdges(
   nodes: Node[],
   loopById: Map<string, LoopScope>,
   ifById: Map<string, IfScope>,
-  parallelById: Map<string, ParallelScope>,
+  _parallelById: Map<string, ParallelScope>,
   inputPortIdsByStepId?: ReadonlyMap<string, readonly string[]>,
 ): void {
   const walk = (list: Node[], loopStack: string[], scope: ScopeSegment[]): void => {
     for (const node of list) {
       if (node.type === "if") {
         const ifScope = ifById.get(node.id)
-        const asSeg = node.as ? { as: node.as } : {}
         if (phase === "others" && node.input && ifScope) {
           const portIds = inputPortIdsByStepId?.get(node.id)
           for (const [key, value] of Object.entries(node.input)) {
@@ -613,37 +580,15 @@ function pushStructureInputEdges(
                 loopStack,
                 inputPath,
                 paramKey,
-                scope,
               )
             })
           }
         }
-        walk(node.then, loopStack, [...scope, { kind: "if", id: node.id, side: "then", ...asSeg }])
-        if (node.else) walk(node.else, loopStack, [...scope, { kind: "if", id: node.id, side: "else", ...asSeg }])
+        walk(node.then, loopStack, [...scope, { kind: "if", id: node.id, side: "then" }])
+        if (node.else) walk(node.else, loopStack, [...scope, { kind: "if", id: node.id, side: "else" }])
       } else if (node.type === "parallel") {
-        const parScope = parallelById.get(node.id)
-        if (phase === "others" && node.input && parScope) {
-          const portIds = inputPortIdsByStepId?.get(node.id)
-          for (const [key, value] of Object.entries(node.input)) {
-            walkInputRefs(value, key, (inputPath, refPath, paramKey) => {
-              pushReadEdge(
-                ctx,
-                node.id,
-                refPath,
-                resolveInputHandle(inputPath, portIds),
-                false,
-                parScope.startOrder + 1,
-                loopStack,
-                inputPath,
-                paramKey,
-                scope,
-              )
-            })
-          }
-        }
-        const asSeg = node.as ? { as: node.as } : {}
         node.paths.forEach((path, index) => {
-          walk(path, loopStack, [...scope, { kind: "parallel", id: node.id, index, ...asSeg }])
+          walk(path, loopStack, [...scope, { kind: "parallel", id: node.id, index }])
         })
       } else if (node.type === "loop") {
         const loopScope = loopById.get(node.id)
@@ -668,7 +613,6 @@ function pushStructureInputEdges(
                 loopStack,
                 inputPath,
                 paramKey,
-                scope,
               )
             })
           }
@@ -701,7 +645,7 @@ export function extractDataEdges(
     ...(outputPortIdsByStepId ? { outputPortIdsByStepId } : {}),
     prefix: "data",
   }
-  for (const { step, enclosingLoopStack, scope } of placements) {
+  for (const { step, enclosingLoopStack } of placements) {
     if (!step.input) continue
     const inputPortIds = inputPortIdsByStepId?.get(step.id)
     for (const [name, value] of Object.entries(step.input)) {
@@ -716,7 +660,6 @@ export function extractDataEdges(
           enclosingLoopStack,
           inputPath,
           paramKey,
-          scope,
         )
       })
     }

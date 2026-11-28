@@ -257,12 +257,7 @@ export function scopeForStateRef(manifest: { steps: Node[] }, rawRef: string): S
     const hit = findNodeInTree(manifest.steps, nodeId)
     if (!hit) continue
     const node = hit
-    const asKey =
-      isStepNode(node) && node.as === parsed.asKey
-        ? parsed.asKey
-        : (node.type === "if" || node.type === "parallel") && node.as === parsed.asKey
-          ? parsed.asKey
-          : undefined
+    const asKey = isStepNode(node) && node.as === parsed.asKey ? parsed.asKey : undefined
     if (asKey) return entry.scope
   }
   return undefined

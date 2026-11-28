@@ -36,13 +36,9 @@ import {
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
   LOOP_REF_HANDLE,
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
-  PARALLEL_PATH_HANDLE_PREFIX,
   loopIdFromEndMarker,
   parseEndMarkerId,
 } from "./types.js"
-import { ensureStructureAs } from "./panel-edit.js"
 import type { ReactFlowDataEdgeData, ReactFlowEdge } from "./types.js"
 import { isRefMarker, isScriptMarker, isStateMarker, refPathFromValue, refPathsFromValue } from "./markers.js"
 import {
@@ -179,7 +175,8 @@ function resolveInputTarget(draft: ExecutionManifest, nodeId: string): InputTarg
   const node = hit.node
   if (isStepNode(node)) return { holder: node, kind: "step" }
   if (node.type === "loop") return { holder: node, kind: "loop", loop: node }
-  return { holder: node, kind: node.type }
+  if (node.type === "if") return { holder: node, kind: "if" }
+  return undefined
 }
 
 /**
@@ -426,12 +423,10 @@ function buildStateRef(
     return { ok: false, reason: CONNECTION_EDIT_HANDLE }
   }
   if (structure?.type === "if") {
-    if (sourceHandle !== IF_THEN_HANDLE && sourceHandle !== IF_ELSE_HANDLE) return { ok: false, reason: CONNECTION_EDIT_HANDLE }
-    return `state.${ensureStructureAs(manifest, structure)}`
+    return { ok: false, reason: CONNECTION_EDIT_HANDLE }
   }
   if (structure?.type === "parallel") {
-    if (!sourceHandle.startsWith(PARALLEL_PATH_HANDLE_PREFIX)) return { ok: false, reason: CONNECTION_EDIT_HANDLE }
-    return `state.${ensureStructureAs(manifest, structure)}`
+    return { ok: false, reason: CONNECTION_EDIT_HANDLE }
   }
   const writer = step ?? resolveSourceStep(manifest, sourceNodeId)
   if (!writer) return { ok: false, reason: STRUCTURE_EDIT_STEP_NOT_FOUND }
@@ -578,13 +573,13 @@ export function connectInput(manifest: ExecutionManifest, target: ConnectInputTa
     const placement = findNodePlacement(next.steps, target.targetStepId)
     if (!placement) return { ok: false, reason: STRUCTURE_EDIT_STEP_NOT_FOUND }
     const holder = placement.node
-    if (holder.type !== "if" && holder.type !== "parallel" && !isStepNode(holder)) {
+    if (holder.type !== "if" && !isStepNode(holder)) {
       return { ok: false, reason: CONNECTION_EDIT_HANDLE }
     }
     if (isStepNode(holder) && holder.accepts === undefined) {
       return { ok: false, reason: CONNECTION_EDIT_HANDLE }
     }
-    const portId = uniquePortIdFromSource(next, holder as IfNode | ParallelNode | StepNode, sourcePortName)
+    const portId = uniquePortIdFromSource(next, holder as IfNode | StepNode, sourcePortName)
     const fromHint =
       target.sourcePortSchema && Object.keys(target.sourcePortSchema).length > 0
         ? target.sourcePortSchema

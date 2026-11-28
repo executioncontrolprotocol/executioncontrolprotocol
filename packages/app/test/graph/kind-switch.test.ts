@@ -176,6 +176,32 @@ describe("switchControlKind", () => {
     expect(node.type === "loop" && node.mode).toBe("for")
     expect(node.type === "loop" && node.input?.count).toBe(1)
   })
+  it("if to parallel does not copy pass-through fields", () => {
+    const manifest: ExecutionManifest = {
+      schema: "@executioncontrolprotocol.execution",
+      version: "2.0",
+      steps: [
+        {
+          type: "if",
+          id: "gate",
+          accepts: { type: "object", properties: { mode: { type: "string" } } },
+          input: { mode: { $ref: "state.mode" } },
+          expression: "true",
+          then: [{ id: "t", uses: echo, as: "t" }],
+          else: [{ id: "e", uses: echo, as: "e" }],
+        },
+      ],
+    }
+    const result = switchControlKind(manifest, "gate", "parallel")
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const node = result.manifest.steps[0]!
+    expect(node.type).toBe("parallel")
+    expect(node.type === "parallel" && "accepts" in node).toBe(false)
+    expect(node.type === "parallel" && "input" in node).toBe(false)
+    expect(node.type === "parallel" && "as" in node).toBe(false)
+  })
+
   it("keeps node id when switching if to parallel", () => {
     const manifest: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
@@ -259,17 +285,15 @@ describe("switchControlKind", () => {
             [{ id: "a", uses: echo, as: "a" }],
             [{ id: "b", uses: echo, as: "b" }],
           ],
-          input: { things: { $ref: "state.things" } },
-          accepts: { type: "object", properties: { things: { type: "array" } } },
         },
       ],
     }
     const result = switchControlKind(manifest, "p", "forEach")
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.manifest.steps[0]?.type === "loop" && result.manifest.steps[0].input?.items).toEqual({
-      $ref: "state.things",
-    })
+    const loop = result.manifest.steps[0]
+    expect(loop?.type).toBe("loop")
+    expect(loop?.type === "loop" && loop.input?.items).toBeUndefined()
   })
 
   it("refuses switch when structure is missing", () => {

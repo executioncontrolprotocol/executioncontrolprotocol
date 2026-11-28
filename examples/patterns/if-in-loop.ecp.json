@@ -51,13 +51,12 @@
             "order": { "$ref": "state.order" }
           },
           "expression": "input.order.speed === 'express'",
-          "as": "express",
           "then": [
             {
               "id": "pick-fast",
               "label": "Pick fast",
               "uses": "@executioncontrolprotocol/test.echo",
-              "input": { "value": { "$ref": "state.express.order" } },
+              "input": { "value": { "$ref": "state.order" } },
               "as": "pick_fast",
               "mode": "replace"
             }
@@ -67,7 +66,7 @@
               "id": "pick-standard",
               "label": "Pick standard",
               "uses": "@executioncontrolprotocol/test.echo",
-              "input": { "value": { "$ref": "state.express.order" } },
+              "input": { "value": { "$ref": "state.order" } },
               "as": "pick_standard",
               "mode": "replace"
             }

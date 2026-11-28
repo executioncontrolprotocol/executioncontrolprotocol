@@ -4,13 +4,7 @@ import { flattenJsonSchemaProperties, jsonSchemaObjectProperties } from "./json-
 import { EXECUTION_ACCEPTS_NODE_ID, isStepNode } from "./io-from-schema.js"
 import { locateNode } from "./manifest-walk.js"
 import type { ReactFlowPort } from "./types.js"
-import {
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
-  LOOP_INDEX_HANDLE,
-  LOOP_ITEM_HANDLE,
-  PARALLEL_PATH_HANDLE_PREFIX,
-} from "./types.js"
+import { LOOP_INDEX_HANDLE, LOOP_ITEM_HANDLE } from "./types.js"
 import { type ValueSchemaHint, valueSchemaFromJsonSchemaProp } from "./value-schema-hint.js"
 
 function hintToObjectSchema(hint: ValueSchemaHint | undefined): Record<string, unknown> {
@@ -73,15 +67,11 @@ export function sourcePortPropertySchema(
     if (sourceHandle === LOOP_INDEX_HANDLE) return { type: "integer" }
     if (sourceHandle === LOOP_ITEM_HANDLE) return loopItemSchema(manifest, node.id)
   }
-  if (node.type === "if" || node.type === "parallel") {
-    if (
-      sourceHandle === IF_THEN_HANDLE ||
-      sourceHandle === IF_ELSE_HANDLE ||
-      sourceHandle.startsWith(PARALLEL_PATH_HANDLE_PREFIX)
-    ) {
-      return hintToObjectSchema(valueSchemaFromJsonSchemaProp(node.accepts)) || { type: "object" }
-    }
+  if (node.type === "if") {
     return propertySchemaOnObject(node.accepts, sourceHandle)
+  }
+  if (node.type === "parallel") {
+    return {}
   }
   return {}
 }

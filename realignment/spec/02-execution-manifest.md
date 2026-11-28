@@ -81,8 +81,6 @@ it to `replace`).
 - Exactly one of `expression` or `script` drives the condition over frozen `input`.
 - `true` runs `then`; `false`, a throw, a missing optional input, or a non-boolean result runs
   `else` when present; otherwise nothing runs and `if.select` records `side: null`.
-- Optional `as` requires `input`. The resolved `input` object is scoped for nodes inside `then` /
-  `else` only (see 04).
 - `then` has at least one node; `else`, when present, has at least one node.
 
 ### Loop
@@ -111,13 +109,11 @@ The separate `type: "forEach"` node and loop `throttle` are removed. See `realig
 ### Parallel
 
 ```json
-{ "type": "parallel", "id": "prepare", "accepts": { … }, "input": { … }, "as": "query",
-  "maxConcurrency": 2, "paths": [ [ …nodes… ], [ …nodes… ] ] }
+{ "type": "parallel", "id": "prepare", "maxConcurrency": 2, "paths": [ [ …nodes… ], [ …nodes… ] ] }
 ```
 
 - `paths`: array of node lists (`minItems 2`; each list may be empty while editing). Each path runs
   in order; paths run concurrently. An empty path is saveable but fails L2 validation until it has a node.
-- Optional `accepts` / `input` / `as` pass the same scoped input object to every path (see 04).
 - `maxConcurrency`: optional integer `>= 1`; default = host setting (4).
 
 ## Markers and node fields

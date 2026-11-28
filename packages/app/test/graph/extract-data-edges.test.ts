@@ -1,6 +1,7 @@
 import type { Node } from "@executioncontrolprotocol/protocol"
 import { describe, expect, it } from "vitest"
 import {
+  EXECUTION_ACCEPTS_NODE_ID,
   extractDataEdges,
   formatExprBadge,
   longestMatchingPortId,
@@ -164,28 +165,28 @@ describe("extractDataEdges", () => {
     )
   })
 
-  it("if as inside then reads from the then port", () => {
+  it("if side step reads bound input state directly", () => {
     const nodes: Node[] = [
       {
         type: "if",
         id: "tier",
-        as: "customer",
+        accepts: { type: "object", properties: { tier: { type: "string" } } },
         input: { tier: { $ref: "state.base" } },
         expression: "true",
         then: [
           {
             id: "reader",
             uses: "@x/p.c",
-            input: { v: { $ref: "state.customer.tier" } },
+            input: { v: { $ref: "state.base" } },
           },
         ],
       },
     ]
-    const edges = extractDataEdges(nodes)
+    const edges = extractDataEdges(nodes, new Set(["base"]))
     expect(edges).toContainEqual(
       expect.objectContaining({
-        source: "tier",
-        sourceHandle: "then",
+        source: EXECUTION_ACCEPTS_NODE_ID,
+        sourceHandle: "base",
         target: "reader",
         targetHandle: "v",
       }),

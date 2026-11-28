@@ -32,6 +32,9 @@ import {
 
 const INPUT_EXPR_SUGGESTION = "Use a transform step. Data edges are $ref only."
 
+/** Suggestion when a retired `if` / `parallel` pass-through property appears on the manifest. */
+const FLOW_PORT_REMOVED_SUGGESTION = "if and parallel no longer pass values through; read the source output."
+
 /**
  * Light-manifest schema fingerprint for {@link HostSchemaSet} `schemaHash`.
  * @category Validation
@@ -744,6 +747,21 @@ function mapAjvErrors(errors: AjvError[], manifest: unknown, capabilities: reado
       code = "ECP_INPUT_INVALID"
       message = `Input does not match the capability accepts schema. ${message}`
     }
+    if (error.keyword === "additionalProperties") {
+      const prop = error.params.additionalProperty
+      const parentPath = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "/"
+      const parent = readPointer(manifest, parentPath === "" ? "/" : parentPath)
+      const parentType = isRecord(parent) && typeof parent.type === "string" ? parent.type : undefined
+      const removed =
+        typeof prop === "string" &&
+        ((parentType === "if" && prop === "as") ||
+          (parentType === "parallel" && (prop === "as" || prop === "accepts" || prop === "input")))
+      if (removed) {
+        code = "ECP_MANIFEST_INVALID"
+        message = `\`${prop}\` is not a property of ${parentType}.`
+        suggestions = [FLOW_PORT_REMOVED_SUGGESTION]
+      }
+    }
     return {
       code,
       severity: "error" as const,
@@ -863,18 +881,12 @@ async function checkIfNode(
   if (hasScript) {
     await checkTransformScript(node.script, `${path}/script`, id, options, issues)
   }
-  if (node.as !== undefined && node.input === undefined) {
-    issues.push(semantic("ECP_MANIFEST_INVALID", "as requires input.", `${path}/as`, id))
-  }
   if (Array.isArray(node.then) && node.then.length === 0) {
     issues.push(semantic("ECP_MANIFEST_INVALID", "`then` has no nodes", `${path}/then`, id))
   }
 }
 
 function checkParallelContainer(node: Record<string, unknown>, path: string, id: string | undefined, issues: ValidationIssue[]): void {
-  if (node.as !== undefined && node.input === undefined) {
-    issues.push(semantic("ECP_MANIFEST_INVALID", "as requires input.", `${path}/as`, id))
-  }
   if (Array.isArray(node.paths)) {
     for (let index = 0; index < node.paths.length; index += 1) {
       const pathNodes = node.paths[index]

@@ -30,7 +30,7 @@ describe("port-edit", () => {
     let manifest: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
       version: "2.0",
-      steps: [{ type: "if", id: "g", expression: "true", as: "g", then: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", as: "s" }] }],
+      steps: [{ type: "if", id: "g", expression: "true", then: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", as: "s" }] }],
     }
     const added = addInputPort(manifest, "g", "order", { type: "object" }, { $ref: "state.order" })
     expect(added.ok).toBe(true)
@@ -59,7 +59,6 @@ describe("port-edit", () => {
           type: "if",
           id: "g",
           expression: "true",
-          as: "g",
           input: { order: { $ref: ["state.a", "state.b"] } },
           accepts: { type: "object", properties: { order: { type: "array" } } },
           then: [
@@ -79,37 +78,7 @@ describe("port-edit", () => {
     const gate = renamed.manifest.steps[0]!
     expect(gate.type === "if" && gate.input?.pick).toEqual({ $ref: ["state.a", "state.b"] })
     const step = gate.type === "if" ? gate.then[0] : undefined
-    expect(step && "input" in step && step.input?.value).toEqual({ $ref: "state.g.pick" })
-  })
-
-  it("rename rewrites tunnel refs that read through as", () => {
-    const manifest: ExecutionManifest = {
-      schema: "@executioncontrolprotocol.execution",
-      version: "2.0",
-      steps: [
-        {
-          type: "if",
-          id: "g",
-          expression: "true",
-          as: "g",
-          input: { order: { $ref: "state.up" } },
-          accepts: { type: "object", properties: { order: { type: "object" } } },
-          then: [
-            {
-              id: "s",
-              uses: "@executioncontrolprotocol/test.echo",
-              as: "s",
-              input: { value: { $ref: "state.g.order" } },
-            },
-          ],
-        },
-      ],
-    }
-    const renamed = renameInputPort(manifest, "g", "order", "pick")
-    expect(renamed.ok).toBe(true)
-    if (!renamed.ok) return
-    const step = renamed.manifest.steps[0]?.type === "if" ? renamed.manifest.steps[0].then[0] : undefined
-    expect(step && "input" in step && step.input?.value).toEqual({ $ref: "state.g.pick" })
+    expect(step && "input" in step && step.input?.value).toEqual({ $ref: "state.g.order" })
   })
 
   it("removes a port and renames refuses duplicate targets", () => {
@@ -118,14 +87,12 @@ describe("port-edit", () => {
       version: "2.0",
       steps: [
         {
-          type: "parallel",
+          type: "if",
           id: "p",
+          expression: "true",
           accepts: { type: "object", properties: { a: { type: "string" }, b: { type: "string" } } },
           input: { a: { $ref: "state.x" } },
-          paths: [
-            [{ id: "s", uses: "@executioncontrolprotocol/test.echo", as: "s" }],
-            [{ id: "t", uses: "@executioncontrolprotocol/test.echo", as: "t" }],
-          ],
+          then: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", as: "s" }],
         },
       ],
     }
@@ -188,6 +155,24 @@ describe("port-edit", () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.reason).toBe(PORT_EDIT_DUPLICATE)
+  })
+
+  it("refuses multi-cardinal ports on parallel", () => {
+    const manifest: ExecutionManifest = {
+      schema: "@executioncontrolprotocol.execution",
+      version: "2.0",
+      steps: [
+        {
+          type: "parallel",
+          id: "p",
+          paths: [
+            [{ id: "a", uses: "@executioncontrolprotocol/test.echo", as: "a" }],
+            [{ id: "b", uses: "@executioncontrolprotocol/test.echo", as: "b" }],
+          ],
+        },
+      ],
+    }
+    expect(addInputPort(manifest, "p", "x", { type: "string" }).reason).toBe(PORT_EDIT_NOT_MULTI)
   })
 
   it("refuses edits on a missing node", () => {

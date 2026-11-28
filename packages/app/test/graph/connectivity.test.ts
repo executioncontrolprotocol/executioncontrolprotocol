@@ -296,7 +296,7 @@ describe("connectivity focused cases", () => {
     )
   })
 
-  it("ref to if as from outside the if draws nothing", () => {
+  it("ref to a key only produced inside an if side draws no edge after the if", () => {
     const manifest: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
       version: "2.0",
@@ -305,19 +305,19 @@ describe("connectivity focused cases", () => {
           type: "if",
           id: "gate",
           expression: "true",
-          input: { x: 1 },
-          as: "scoped",
-          then: [{ id: "in-then", uses: "@executioncontrolprotocol/test.echo", input: { value: 1 } }],
+          then: [{ id: "in-then", uses: "@executioncontrolprotocol/test.echo", input: { value: 1 }, as: "side" }],
         },
         {
           id: "after",
           uses: "@executioncontrolprotocol/test.echo",
-          input: { value: { $ref: "state.scoped" } },
+          input: { value: { $ref: "state.side" } },
         },
       ],
     }
     const doc = executionToReactFlow(manifest)
-    expect(dataEdges(doc).some((e) => e.target === "after" && (e.data as { statePath?: string }).statePath?.includes("scoped"))).toBe(false)
+    const edge = dataEdges(doc).find((e) => e.target === "after")
+    expect(edge?.source).toBe("in-then")
+    expect(edge?.sourceHandle).toBe("output")
   })
 
   it.each(manifestPaths)("%s publishes data edges only", (file) => {

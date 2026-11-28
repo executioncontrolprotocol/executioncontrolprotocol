@@ -114,7 +114,6 @@
         "input": { "$ref": "#/$defs/inputObject" },
         "expression": { "type": "string", "minLength": 1 },
         "script": { "$ref": "#/$defs/plainScript" },
-        "as": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "then": {
           "type": "array",
           "items": { "$ref": "#/$defs/node" }
@@ -172,9 +171,6 @@
         "type": { "const": "parallel" },
         "id": { "$ref": "#/$defs/nodeId" },
         "label": { "type": "string" },
-        "accepts": { "$ref": "#/$defs/objectSchema" },
-        "input": { "$ref": "#/$defs/inputObject" },
-        "as": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "maxConcurrency": { "type": "integer", "minimum": 1 },
         "paths": {
           "type": "array",

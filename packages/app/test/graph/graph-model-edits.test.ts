@@ -11,10 +11,7 @@ import {
   setLoopField,
   unwrapStructure,
   wrapSteps,
-  EMPTY_INPUT_PORT_ID,
   LOOP_ITEM_HANDLE,
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
   LOOP_COUNT_HANDLE,
   LOOP_INDEX_HANDLE,
 } from "../../src/graph/index.js"
@@ -40,8 +37,7 @@ describe("graph model encoder branches", () => {
     const gate = doc.nodes.find((n) => n.id === "gate")
     expect(gate?.type).toBe("ecp-if")
     const outputs = (gate!.data as { outputs: Array<{ id: string }> }).outputs.map((p) => p.id)
-    expect(outputs).toContain(IF_THEN_HANDLE)
-    expect(outputs).toContain(IF_ELSE_HANDLE)
+    expect(outputs).toEqual([])
     expect(doc.edges.every((e) => e.data.kind === "data")).toBe(true)
   })
 
@@ -64,7 +60,7 @@ describe("graph model encoder branches", () => {
     const fan = doc.nodes.find((n) => n.id === "fan")
     const outputs = (fan!.data as { outputs: Array<{ id: string }> }).outputs
     expect(outputs.some((p) => p.id.startsWith("path-"))).toBe(true)
-    expect((fan!.data as { inputs: Array<{ id: string }> }).inputs.map((port) => port.id)).toEqual([EMPTY_INPUT_PORT_ID])
+    expect((fan!.data as { inputs: Array<{ id: string }> }).inputs).toEqual([])
   })
 
   it("for loop after step can read the last body commit", () => {
@@ -338,7 +334,7 @@ describe("end and parallel encoder branches", () => {
     expect(data.structureKind).toBe("loop")
   })
 
-  it("parallel with accepts and as draws input ports", () => {
+  it("parallel has no data inputs", () => {
     const manifest: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
       version: "2.0",
@@ -346,11 +342,8 @@ describe("end and parallel encoder branches", () => {
         {
           type: "parallel",
           id: "fan",
-          accepts: { type: "object", properties: { q: { type: "string" } } },
-          input: { q: { $ref: "state.q" } },
-          as: "query",
           paths: [
-            [{ id: "a", uses: echo, input: { value: { $ref: "state.query.q" } }, as: "a" }],
+            [{ id: "a", uses: echo, input: { value: "a" }, as: "a" }],
             [{ id: "b", uses: echo, input: { value: "b" }, as: "b" }],
           ],
         },
@@ -358,8 +351,7 @@ describe("end and parallel encoder branches", () => {
     }
     const doc = executionToReactFlow(manifest)
     const fan = doc.nodes.find((n) => n.id === "fan")
-    const inputs = (fan!.data as { inputs: Array<{ id: string }> }).inputs
-    expect(inputs.some((p) => p.id === "q")).toBe(true)
+    expect((fan!.data as { inputs: Array<{ id: string }> }).inputs).toEqual([])
   })
 })
 

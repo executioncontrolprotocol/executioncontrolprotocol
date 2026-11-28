@@ -202,35 +202,127 @@ describe("graph model invalid manifests", () => {
     expect(result.valid).toBe(false)
   })
 
-  it("rejects parallel and if scoped as without input", async () => {
-    const parallel = await validateExecution(
+  it("rejects retired if as and parallel pass-through at the schema with a suggestion", async () => {
+    const removedSuggestion = "if and parallel no longer pass values through; read the source output."
+    const cases: Array<{ steps: ExecutionManifest["steps"]; path: string }> = [
+      {
+        steps: [
+          {
+            type: "if",
+            id: "g",
+            expression: "true",
+            as: "ctx",
+            then: [{ id: "t", uses: echoCapability.id, input: { value: "t" } }],
+          },
+        ],
+        path: "/steps/0/as",
+      },
+      {
+        steps: [
+          {
+            type: "parallel",
+            id: "p",
+            as: "ctx",
+            paths: [
+              [{ id: "a", uses: echoCapability.id, input: { value: "a" } }],
+              [{ id: "b", uses: echoCapability.id, input: { value: "b" } }],
+            ],
+          },
+        ],
+        path: "/steps/0/as",
+      },
+      {
+        steps: [
+          {
+            type: "parallel",
+            id: "p",
+            accepts: { type: "object" },
+            paths: [
+              [{ id: "a", uses: echoCapability.id, input: { value: "a" } }],
+              [{ id: "b", uses: echoCapability.id, input: { value: "b" } }],
+            ],
+          },
+        ],
+        path: "/steps/0/accepts",
+      },
+      {
+        steps: [
+          {
+            type: "parallel",
+            id: "p",
+            input: { q: { $ref: "state.q" } },
+            paths: [
+              [{ id: "a", uses: echoCapability.id, input: { value: "a" } }],
+              [{ id: "b", uses: echoCapability.id, input: { value: "b" } }],
+            ],
+          },
+        ],
+        path: "/steps/0/input",
+      },
+    ]
+    for (const { steps, path } of cases) {
+      const result = await validateExecution(manifestWithSteps(steps), { capabilities: [echoCapability] })
+      const hit = result.issues.find((issue) => issue.path === path)
+      expect(hit).toMatchObject({ suggestions: [removedSuggestion] })
+      expect(hit?.code).toBe("ECP_MANIFEST_INVALID")
+    }
+  })
+
+  it("gives no pass-through suggestion for other unknown properties", async () => {
+    const onIf = await validateExecution(
+      manifestWithSteps([
+        { type: "if", id: "g", expression: "true", foo: 1, then: [{ id: "t", uses: echoCapability.id, input: { value: "t" } }] } as never,
+      ]),
+      { capabilities: [echoCapability] },
+    )
+    const ifHit = onIf.issues.find((issue) => issue.path === "/steps/0/foo")
+    expect(ifHit?.code).toBe("ECP_MANIFEST_INVALID")
+    expect(ifHit?.suggestions ?? []).toEqual([])
+    const atRoot = await validateExecution(
+      { ...manifestWithSteps([{ id: "t", uses: echoCapability.id, input: { value: "t" } }]), as: "x" } as never,
+      { capabilities: [echoCapability] },
+    )
+    const rootHit = atRoot.issues.find((issue) => issue.path === "/as")
+    expect(rootHit?.code).toBe("ECP_MANIFEST_INVALID")
+    expect(rootHit?.suggestions ?? []).toEqual([])
+  })
+
+  it("still accepts if accepts and input and a parallel with only paths", async () => {
+    const validIf = await validateExecution(
+      {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        execution: {
+          accepts: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        },
+        steps: [
+          {
+            type: "if",
+            id: "g",
+            accepts: { type: "object", properties: { n: { type: "number" } } },
+            input: { n: { $ref: "state.n" } },
+            expression: "input.n > 0",
+            then: [{ id: "t", uses: echoCapability.id, input: { value: { $ref: "state.n" } } }],
+          },
+        ],
+      },
+      { capabilities: [echoCapability] },
+    )
+    expect(validIf.issues.filter((issue) => issue.severity === "error")).toEqual([])
+    const parallelOnly = await validateExecution(
       manifestWithSteps([
         {
           type: "parallel",
           id: "p",
-          as: "ctx",
           paths: [
-            [{ id: "a", uses: echoCapability.id, input: { value: "a" } }],
-            [{ id: "b", uses: echoCapability.id, input: { value: "b" } }],
+            [{ id: "a", uses: echoCapability.id, input: { value: "a" }, as: "a" }],
+            [{ id: "b", uses: echoCapability.id, input: { value: "b" }, as: "b" }],
           ],
         },
       ]),
       { capabilities: [echoCapability] },
     )
-    expect(parallel.issues.some((issue) => issue.path === "/steps/0/as")).toBe(true)
-    const gate = await validateExecution(
-      manifestWithSteps([
-        {
-          type: "if",
-          id: "g",
-          expression: "true",
-          as: "ctx",
-          then: [{ id: "t", uses: echoCapability.id, input: { value: "t" } }],
-        },
-      ]),
-      { capabilities: [echoCapability] },
-    )
-    expect(gate.issues.some((issue) => issue.path === "/steps/0/as")).toBe(true)
+    expect(parallelOnly.issues.filter((issue) => issue.severity === "error")).toEqual([])
   })
 
   it("rejects malformed if expression syntax", async () => {

@@ -147,8 +147,6 @@ export interface IfNode {
   expression?: string
   /** Condition script body with `return`. Exactly one of `expression` and `script`. */
   script?: ScriptDescriptor
-  /** Scoped alias for the resolved input inside `then` / `else`. Requires `input`. */
-  as?: string
   /** Nodes when the condition is true. At least one. */
   then: Node[]
   /** Nodes when the condition is false or failed. */
@@ -191,12 +189,6 @@ export interface ParallelNode {
   id: string
   /** Display label. */
   label?: string
-  /** Optional shared input ports. */
-  accepts?: Record<string, unknown>
-  /** Branches into shared input ports. */
-  input?: Record<string, JsonValue | ValueMarker>
-  /** Scoped alias for the resolved input on every path. Requires `input`. */
-  as?: string
   /** Maximum paths in flight. Default is the host setting (4). */
   maxConcurrency?: number
   /** At least two paths, each with at least one node. */

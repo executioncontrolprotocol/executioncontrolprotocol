@@ -9,7 +9,7 @@ App) gets the same `ValidationResult`, so an agent can fix and resubmit in a loo
 | --- | --- | --- |
 | L0 Load | JSON parse, file exists, `schema`/`version` constants | `ECP_EXECUTION_LOAD`, `ECP_NOT_FOUND` |
 | L1 Schema | Base structure + per-step raw `accepts` + marker filter: node shapes, marker syntax, step `input` against step `accepts` when `contract` is `"step"` else the capability's raw `accepts`, `$script` only at string positions (input markers), unknown capability ids | `ECP_MANIFEST_INVALID`, `ECP_CAPABILITY_UNKNOWN`, `ECP_INPUT_INVALID` |
-| L2 Semantics | Unique ids, step `mode` needs `as`, `as` not an execution input name, `if` exactly one of `expression`/`script`, non-empty `then` / non-empty each `parallel` path / non-empty loop `steps` (saveable when empty; pointer at the list), `as` on `if`/`parallel` requires `input`, loop `for`/`forEach` per-mode fields (`input.items` / `input.count`, `as`), reject `while` / stored `end` / `into` / `maxRounds`, `if` expression/script syntax, no `$expr` in `input` or `$script.params`, `$script` syntax and file (input markers only), transform plain `script` has `lang: "js"`, one of `source`/`path`, no `params` and no `$script` wrapper; step `accepts`/`returns` required iff `contract` is `"step"`, forbidden otherwise; `script`/`expression` presence matches capability `code`; config ids exist and validate, no `$secret`/`$env` in the execution; old node shapes (`branch`, step `expr`, loop `ref`/`collect`, stored loop `end`, `parallel.branches`) → schema rejection | `ECP_MANIFEST_INVALID`, `ECP_EXPR_INVALID`, `ECP_SCRIPT_INVALID`, `ECP_CONFIG_UNKNOWN`, `ECP_CONFIG_INVALID`, `ECP_COMMIT_CONFLICT`, `ECP_NODE_DETACHED` |
+| L2 Semantics | Unique ids, step `mode` needs `as`, `as` not an execution input name, `if` exactly one of `expression`/`script`, non-empty `then` / non-empty each `parallel` path / non-empty loop `steps` (saveable when empty; pointer at the list), loop `for`/`forEach` per-mode fields (`input.items` / `input.count`, `as`), reject `while` / stored `end` / `into` / `maxRounds`, `if` expression/script syntax, no `$expr` in `input` or `$script.params`, `$script` syntax and file (input markers only), transform plain `script` has `lang: "js"`, one of `source`/`path`, no `params` and no `$script` wrapper; step `accepts`/`returns` required iff `contract` is `"step"`, forbidden otherwise; `script`/`expression` presence matches capability `code`; config ids exist and validate, no `$secret`/`$env` in the execution; old node shapes (`branch`, step `expr`, loop `ref`/`collect`, stored loop `end`, `parallel.branches`, `if`/`parallel` pass-through `as`, `parallel` `accepts`/`input`) → schema rejection (`ECP_MANIFEST_INVALID` at the property path with a suggestion to read the source output) | `ECP_MANIFEST_INVALID`, `ECP_EXPR_INVALID`, `ECP_SCRIPT_INVALID`, `ECP_CONFIG_UNKNOWN`, `ECP_CONFIG_INVALID`, `ECP_COMMIT_CONFLICT`, `ECP_NODE_DETACHED` |
 | L3 Data flow | Every `$ref` resolves in order, merge-port lists, paths exist in `returns`/`accepts`, types fit, maybe-missing handling, parallel isolation, write conflicts, `execution.returns` keys produced | `ECP_REF_UNRESOLVED`, `ECP_REF_MAYBE_MISSING`, `ECP_REF_PATH_INVALID`, `ECP_REF_AMBIGUOUS`, `ECP_TYPE_MISMATCH`, `ECP_COMMIT_CONFLICT`, `ECP_RETURNS_UNRESOLVED` |
 | L4 Run input | Run `input` against `execution.accepts` (on `execute` only, after L0–L3) | `ECP_INPUT_INVALID` (path under `/input`) |
 
@@ -84,12 +84,9 @@ to `{ schema, certainty: "definite" | "maybe", producer: nodeId | "input" }`.
 2. If the step has `as`: record the key with the capability's `returns` schema, transformed by `mode`: `create`/`replace` → `returns`; `merge` → object merge of existing and `returns` properties; `append` → `{ type: "array", items: returns }`. Certainty `definite`, or `maybe` if the step sits in a maybe context.
 3. `mode: "create"` on a key that is already `definite` → `ECP_COMMIT_CONFLICT`.
 
-**`if`:** when `as` is set, add `state.<as>` (typed from `accepts`, `definite`) for the `then` and
-`else` sides only; it is not visible after the `if`. Refs to `state.<as>` outside the sides →
-`ECP_REF_UNRESOLVED`. Scoped `as` must not collide with an execution input name, a key already in
-the entry environment, or an enclosing loop's `as` / `<as>Index` → `ECP_COMMIT_CONFLICT`. Check each
-side from the scoped environment. After the `if`, a key produced inside is `definite` only when
-produced (definite) on **both** sides; with no `else`, keys from `then` only are `maybe`.
+**`if`:** resolve condition `input` refs from the entry environment; walk `then` and `else` from that
+environment. After the `if`, a key produced inside is `definite` only when produced (definite) on
+**both** sides; with no `else`, keys from `then` only are `maybe`.
 
 **Loop (`for` / `forEach`):** required `mode`. Reject `while`, stored `end`, `into`, `maxRounds`.
 `input.count` / `input.items` type checks as before. The body is checked on a copy with `<as>` (and
@@ -106,8 +103,8 @@ writer → `ECP_REF_AMBIGUOUS`. The separating `if` is **definite** when both si
 
 **`parallel`:** check each path from a copy of the entry environment (no path sees another's
 output). A ref to a commit from another path → `ECP_REF_UNRESOLVED` (parallel sibling). Two paths
-producing the same key → `ECP_COMMIT_CONFLICT`. Scoped `as` on the parallel node follows the same
-rules as on `if`. After: the union of all paths' outputs with their own certainty.
+producing the same key → `ECP_COMMIT_CONFLICT`. After: the union of all paths' outputs with their
+own certainty.
 
 **Pointer forms** for nested nodes: `/then/…`, `/else/…`, `/paths/<n>/…`, `/steps/…` (loop body),
 

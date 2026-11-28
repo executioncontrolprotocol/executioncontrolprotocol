@@ -14,7 +14,6 @@ import {
   setLoopDriver,
   setLoopField,
   setLoopMode,
-  setParallelInputBinding,
   setParallelMaxConcurrency,
   appendEmptyParallelPath,
   setStructureLabel,
@@ -99,7 +98,6 @@ export function ControlNodePanel({ node, issues, manifest, fieldEpoch, onOpenCap
   const bindInput = (key: string, binding: InputBindingEdit) => (current: ExecutionManifest) => {
     if (loopSource) return setLoopDriver(current, node.id, binding)
     if (ifSource) return setIfInputBinding(current, node.id, key, binding)
-    if (parallelSource) return setParallelInputBinding(current, node.id, key, binding)
     return { ok: false, reason: "Unknown control node" } satisfies StructureEditResult
   }
 
@@ -171,16 +169,16 @@ export function ControlNodePanel({ node, issues, manifest, fieldEpoch, onOpenCap
             onBind={(_key, binding) => (current) => setLoopDriver(current, node.id, binding)}
             fixedKeys
           />
-        ) : (
+        ) : kind === "if" ? (
           <BindingList
             title="Inputs"
             testId="control-inputs"
             ports={data.inputs.filter((port) => port.id !== EMPTY_INPUT_PORT_ID)}
-            input={source?.input}
+            input={ifSource?.input}
             editor={editor}
             onBind={bindInput}
           />
-        )}
+        ) : null}
         {kind === "if" ? (
           <ConditionField
             key={form}

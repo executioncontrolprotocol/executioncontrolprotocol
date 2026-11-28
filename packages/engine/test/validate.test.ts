@@ -510,6 +510,92 @@ describe("validation output contract (F2–F4)", () => {
     expect(broken.blocksDraft).toBe(true)
   })
 
+  it("rejects retired parallel as with a flow-port suggestion", async () => {
+    const result = await validateExecution(
+      {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [
+          {
+            type: "parallel",
+            id: "p",
+            as: "ctx",
+            paths: [
+              [{ id: "a", uses: echo.id, input: { value: 1 } }],
+              [{ id: "b", uses: echo.id, input: { value: 2 } }],
+            ],
+          },
+        ],
+      },
+      validateOpts,
+    )
+    expect(result.valid).toBe(false)
+    const hit = result.issues.find((issue) => issue.path === "/steps/0/as")
+    expect(hit?.suggestions?.[0]).toContain("no longer pass values through")
+  })
+
+  it("rejects retired parallel input with a flow-port suggestion", async () => {
+    const result = await validateExecution(
+      {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [
+          {
+            type: "parallel",
+            id: "p",
+            input: { q: { $ref: "state.q" } },
+            paths: [
+              [{ id: "a", uses: echo.id, input: { value: 1 } }],
+              [{ id: "b", uses: echo.id, input: { value: 2 } }],
+            ],
+          },
+        ],
+      },
+      validateOpts,
+    )
+    expect(result.valid).toBe(false)
+    const hit = result.issues.find((issue) => issue.path === "/steps/0/input")
+    expect(hit?.suggestions?.[0]).toContain("no longer pass values through")
+  })
+
+  it("rejects retired parallel accepts with a flow-port suggestion", async () => {
+    const result = await validateExecution(
+      {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [
+          {
+            type: "parallel",
+            id: "p",
+            accepts: { type: "object" },
+            paths: [
+              [{ id: "a", uses: echo.id, input: { value: 1 } }],
+              [{ id: "b", uses: echo.id, input: { value: 2 } }],
+            ],
+          },
+        ],
+      },
+      validateOpts,
+    )
+    expect(result.valid).toBe(false)
+    const hit = result.issues.find((issue) => issue.path === "/steps/0/accepts")
+    expect(hit?.suggestions?.[0]).toContain("no longer pass values through")
+  })
+
+  it("rejects retired if as with a flow-port suggestion", async () => {
+    const result = await validateExecution(
+      {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [{ type: "if", id: "g", as: "ctx", expression: "true", then: [{ id: "t", uses: echo.id, input: { value: 1 } }] }],
+      },
+      validateOpts,
+    )
+    expect(result.valid).toBe(false)
+    const hit = result.issues.find((issue) => issue.path === "/steps/0/as")
+    expect(hit?.suggestions?.[0]).toContain("no longer pass values through")
+  })
+
   const invalidDir = path.resolve(here, "../../../fixtures/manifests/invalid")
   const invalidFixtureNames = readdirSync(invalidDir)
     .filter(

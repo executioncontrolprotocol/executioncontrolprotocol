@@ -115,9 +115,8 @@ function loopFromBody(
   return loop
 }
 
-function copyScopedInput(node: IfNode | ParallelNode): Pick<IfNode, "as" | "input" | "accepts"> {
+function copyIfInput(node: IfNode): Pick<IfNode, "input" | "accepts"> {
   return {
-    ...(node.as !== undefined ? { as: node.as } : {}),
     ...(node.input !== undefined ? { input: structuredClone(node.input) } : {}),
     ...(node.accepts !== undefined ? { accepts: structuredClone(node.accepts) } : {}),
   }
@@ -155,7 +154,7 @@ export function switchControlKind(
 
   if ((source.type === "if" || source.type === "parallel") && (target === "forEach" || target === "for")) {
     const body = flattenBody(source)
-    const scoped = copyScopedInput(source)
+    const scoped = source.type === "if" ? copyIfInput(source) : {}
     const driverKey = pickDriverKey(scoped.input, scoped.accepts, target)
     const driverInput: Record<string, JsonValue | ValueMarker> = {}
     if (driverKey && scoped.input?.[driverKey] !== undefined) {
@@ -187,13 +186,10 @@ export function switchControlKind(
       ...(elseSteps && elseSteps.length > 0 ? { else: elseSteps } : {}),
     }
     if (label !== undefined) nextIf.label = label
-    if (source.type === "if" || source.type === "parallel") {
-      const scoped = copyScopedInput(source)
-      if (scoped.as !== undefined) {
-        nextIf.as = scoped.as
-        nextIf.input = scoped.input as IfNode["input"]
-        nextIf.accepts = scoped.accepts as IfNode["accepts"]
-      }
+    if (source.type === "if") {
+      const scoped = copyIfInput(source)
+      if (scoped.input !== undefined) nextIf.input = scoped.input
+      if (scoped.accepts !== undefined) nextIf.accepts = scoped.accepts
     }
     if (source.type === "loop") {
       const driver = source.mode === "forEach" ? "items" : "count"
@@ -215,7 +211,6 @@ export function switchControlKind(
       type: "parallel",
       id,
       paths: [[...source.then], [...(source.else ?? [])]],
-      ...copyScopedInput(source),
     }
     if (label !== undefined) parallel.label = label
     placement.parent[placement.index] = parallel

@@ -350,92 +350,38 @@ describe("graph model L1/L2 rejects", () => {
 describe("graph model L3 dataflow", () => {
   const caps = { capabilities: [echoCapability] }
 
-  it("allows if scoped as inside then and else and refuses it after the if", async () => {
+  it("allows an if side to read the bound input state key directly", async () => {
     const inside = await validateExecution(
       {
         schema: "@executioncontrolprotocol.execution",
         version: "2.0",
         execution: {
-          accepts: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+          accepts: { type: "object", properties: { orders: { type: "array" } }, required: ["orders"] },
         },
         steps: [
           {
-            type: "if",
-            id: "pick",
-            accepts: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
-            input: { n: { $ref: "state.n" } },
-            expression: "input.n > 0",
-            as: "ctx",
-            then: [{ id: "t", uses: echoCapability.id, input: { value: { $ref: "state.ctx.n" } } }],
-            else: [{ id: "e", uses: echoCapability.id, input: { value: { $ref: "state.ctx.n" } } }],
+            type: "loop",
+            mode: "forEach",
+            id: "each",
+            as: "order",
+            input: { items: { $ref: "state.orders" } },
+            steps: [
+              {
+                type: "if",
+                id: "express",
+                accepts: { type: "object", properties: { order: { type: "object" } }, required: ["order"] },
+                input: { order: { $ref: "state.order" } },
+                expression: "input.order.speed === 'express'",
+                then: [{ id: "t", uses: echoCapability.id, input: { value: { $ref: "state.order" } } }],
+                else: [{ id: "e", uses: echoCapability.id, input: { value: { $ref: "state.order" } } }],
+              },
+            ],
           },
         ],
       },
       caps,
     )
     expect(inside.issues.filter((issue) => issue.severity === "error")).toEqual([])
-    const after = await validateExecution(
-      manifestWithSteps([
-        {
-          type: "if",
-          id: "pick",
-          input: { n: { $ref: "state.n" } },
-          expression: "true",
-          as: "ctx",
-          then: [{ id: "t", uses: echoCapability.id, input: { value: "t" } }],
-        },
-        { id: "late", uses: echoCapability.id, input: { value: { $ref: "state.ctx" } } },
-      ]),
-      caps,
-    )
-    expect(after.issues.some((issue) => issue.code === "ECP_REF_UNRESOLVED")).toBe(true)
-  })
-
-  it("rejects scoped as colliding with execution input and loop as", async () => {
-    const inputName = await validateExecution(
-      {
-        schema: "@executioncontrolprotocol.execution",
-        version: "2.0",
-        execution: { accepts: { type: "object", properties: { tier: { type: "string" } } } },
-        steps: [
-          {
-            type: "if",
-            id: "bad",
-            expression: "true",
-            input: { tier: { $ref: "state.tier" } },
-            as: "tier",
-            then: [{ id: "x", uses: echoCapability.id, input: { value: "x" } }],
-          },
-        ],
-      },
-      caps,
-    )
-    expect(inputName.issues.some((issue) => issue.code === "ECP_COMMIT_CONFLICT" && issue.path === "/steps/0/as")).toBe(
-      true,
-    )
-    const loopAs = await validateExecution(
-      manifestWithSteps([
-        {
-          type: "loop",
-          mode: "for",
-          id: "outer",
-          input: { count: { $ref: "state.n" } },
-          as: "i",
-          steps: [
-            {
-              type: "if",
-              id: "inner",
-              expression: "true",
-              input: { n: { $ref: "state.i" } },
-              as: "i",
-              then: [{ id: "x", uses: echoCapability.id, input: { value: "x" } }],
-            },
-          ],
-        },
-      ]),
-      caps,
-    )
-    expect(loopAs.issues.some((issue) => issue.code === "ECP_COMMIT_CONFLICT")).toBe(true)
   })
 
   it("marks then-only output as maybe without else and definite when both sides write", async () => {
@@ -550,41 +496,50 @@ describe("graph model run semantics", () => {
     expect(outcome.state.c).toBeDefined()
   })
 
-  it("parallel path failure fails the run and clears scoped as", async () => {
+  it("parallel path failure fails the run", async () => {
     const manifest = manifestWithSteps([
       {
         type: "parallel",
         id: "p",
-        as: "query",
-        input: { q: { $ref: "state.q" } },
         paths: [
           [{ id: "ok", uses: echoCapability.id, input: { value: "ok" }, as: "ok" }],
           [{ id: "bad", uses: failCapability.id, input: { message: "boom" } }],
         ],
       },
     ])
-    const outcome = await runExecution(manifest, { q: "go" }, runDepsWithFail)
+    const outcome = await runExecution(manifest, {}, runDepsWithFail)
     expect(outcome.status).toBe("failed")
-    expect(outcome.state.query).toBeUndefined()
   })
 
-  it("scopes parallel as on every path and removes it after", async () => {
+  it("runs if-in-loop pattern with state.order on the side", async () => {
     const manifest = manifestWithSteps([
       {
-        type: "parallel",
-        id: "p",
-        input: { q: { $ref: "state.q" } },
-        as: "query",
-        paths: [
-          [{ id: "a", uses: echoCapability.id, input: { value: { $ref: "state.query.q" } }, as: "a" }],
-          [{ id: "b", uses: echoCapability.id, input: { value: { $ref: "state.query.q" } }, as: "b" }],
+        type: "loop",
+        mode: "forEach",
+        id: "each-order",
+        as: "order",
+        input: { items: { $ref: "state.orders" } },
+        steps: [
+          {
+            type: "if",
+            id: "express",
+            accepts: { type: "object", properties: { order: { type: "object" } }, required: ["order"] },
+            input: { order: { $ref: "state.order" } },
+            expression: "input.order.speed === 'express'",
+            then: [{ id: "fast", uses: echoCapability.id, input: { value: { $ref: "state.order" } }, as: "pick_fast" }],
+            else: [{ id: "slow", uses: echoCapability.id, input: { value: { $ref: "state.order" } }, as: "pick_standard" }],
+          },
         ],
       },
     ])
-    const outcome = await runExecution(manifest, { q: "go" }, runDeps)
-    expect(outcome.state.a).toEqual({ echo: "go" })
-    expect(outcome.state.b).toEqual({ echo: "go" })
-    expect(outcome.state.query).toBeUndefined()
+    const outcome = await runExecution(
+      manifest,
+      { orders: [{ speed: "express" }, { speed: "standard" }] },
+      runDeps,
+    )
+    expect(outcome.status).toBe("completed")
+    expect(outcome.state.pick_fast).toBeDefined()
+    expect(outcome.state.pick_standard).toBeDefined()
   })
 
   it("merges each for round into a body array", async () => {
@@ -613,7 +568,7 @@ describe("graph model run semantics", () => {
     expect(outcome.state.out).toEqual([])
   })
 
-  it("if with missing optional input takes else and does not write scoped as", async () => {
+  it("if with missing optional input takes else", async () => {
     const outcome = await runExecution(
       manifestWithSteps([
         {
@@ -621,7 +576,6 @@ describe("graph model run semantics", () => {
           id: "pick",
           input: { tier: { $ref: "state.tier" } },
           expression: "input.tier === 'gold'",
-          as: "customer",
           then: [{ id: "yes", uses: echoCapability.id, input: { value: "y" } }],
           else: [{ id: "no", uses: echoCapability.id, input: { value: "n" }, as: "picked" }],
         },
@@ -630,20 +584,18 @@ describe("graph model run semantics", () => {
       runDeps,
     )
     expect(outcome.state.picked).toEqual({ echo: "n" })
-    expect(outcome.state.customer).toBeUndefined()
     expect(outcome.records.some((event) => event.type === "if.select" && event.data.reason === "missing")).toBe(true)
   })
 
-  it("resume inside then of if with as completes without ECP_COMMIT_CONFLICT", async () => {
+  it("resume inside then of if completes without ECP_COMMIT_CONFLICT", async () => {
     const manifest = manifestWithSteps([
       {
         type: "if",
         id: "pick",
         input: { n: { $ref: "state.n" } },
         expression: "input.n > 0",
-        as: "ctx",
         then: [
-          { id: "mid", uses: echoCapability.id, input: { value: { $ref: "state.ctx.n" } }, as: "mid" },
+          { id: "mid", uses: echoCapability.id, input: { value: { $ref: "state.n" } }, as: "mid" },
           { id: "after", uses: echoCapability.id, input: { value: "done" } },
         ],
       },

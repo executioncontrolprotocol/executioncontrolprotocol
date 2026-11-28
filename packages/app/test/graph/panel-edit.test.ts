@@ -5,12 +5,10 @@ import {
   addParallelPath,
   appendEmptyParallelPath,
   conditionForm,
-  ensureStructureAs,
   normalizeRefPath,
   parseLiteralInput,
   parseSchemaText,
   setIfAccepts,
-  setIfAs,
   setIfConditionForm,
   setIfConditionText,
   setIfInputBinding,
@@ -18,9 +16,6 @@ import {
   setLoopDriver,
   setLoopLabel,
   setLoopMode,
-  setParallelAccepts,
-  setParallelAs,
-  setParallelInputBinding,
   setParallelLabel,
   setParallelMaxConcurrency,
   setStructureLabel,
@@ -30,7 +25,6 @@ import {
   PANEL_EDIT_REF_PATH,
   PANEL_EDIT_SCHEMA_OBJECT,
   PANEL_EDIT_SCRIPT_FILE,
-  PANEL_EDIT_STATE_KEY,
   STRUCTURE_EDIT_STRUCTURE_NOT_FOUND,
   type LoopMode,
   type StructureEditResult,
@@ -211,6 +205,25 @@ describe("if edits", () => {
     expect(node<IfNode>(ok(setIfConditionForm(withSemicolon, "gate", "expression")), "gate").expression).toBe("input.ok")
   })
 
+  it("clears the condition with none and starts a script from the default expression", () => {
+    const cleared = node<IfNode>(ok(setIfConditionForm(ifManifest({ expression: "input.n > 1" }), "gate", "none")), "gate")
+    expect(cleared.expression).toBeUndefined()
+    expect(cleared.script).toBeUndefined()
+    expect(conditionForm(cleared)).toBe("none")
+    const noneManifest = ok(setIfConditionForm(ifManifest(), "gate", "none"))
+    expect(node<IfNode>(ok(setIfConditionForm(noneManifest, "gate", "script")), "gate").script).toEqual({
+      lang: "js",
+      source: "return true",
+    })
+  })
+
+  it("falls back to the default expression for an empty script or a return with several statements", () => {
+    const empty = ifManifest({ expression: undefined, script: { lang: "js", source: "  " } })
+    expect(node<IfNode>(ok(setIfConditionForm(empty, "gate", "expression")), "gate").expression).toBe("true")
+    const several = ifManifest({ expression: undefined, script: { lang: "js", source: "return a; b" } })
+    expect(node<IfNode>(ok(setIfConditionForm(several, "gate", "expression")), "gate").expression).toBe("true")
+  })
+
   it("sets the text of the current form", () => {
     const expression = ok(setIfConditionText(ifManifest(), "gate", "input.a > 2"))
     expect(node<IfNode>(expression, "gate").expression).toBe("input.a > 2")
@@ -228,16 +241,6 @@ describe("if edits", () => {
   it("refuses text for a condition that has neither form", () => {
     const base = ifManifest({ expression: undefined })
     expect(refusal(setIfConditionText(base, "gate", "true"))).toBe(PANEL_EDIT_CONDITION_FORM)
-  })
-
-  it("sets as (adding an empty input), clears it, and refuses a bad name", () => {
-    const aliased = ok(setIfAs(ifManifest(), "gate", "verdict"))
-    expect(node<IfNode>(aliased, "gate").as).toBe("verdict")
-    expect(node<IfNode>(aliased, "gate").input).toEqual({})
-    expect(node<IfNode>(ok(setIfAs(aliased, "gate", "")), "gate").as).toBeUndefined()
-    expect(node<IfNode>(ok(setIfAs(aliased, "gate", undefined)), "gate").as).toBeUndefined()
-    expect(refusal(setIfAs(ifManifest(), "gate", "1bad"))).toBe(PANEL_EDIT_STATE_KEY)
-    expect(refusal(setIfAs(ifManifest(), "gate", "has space"))).toBe(PANEL_EDIT_STATE_KEY)
   })
 
   it("binds an input to a literal, a reference, and removes it", () => {
@@ -280,7 +283,6 @@ describe("if edits", () => {
     let manifest = ifManifest({ expression: undefined, script: { lang: "js", source: "return input.go" } })
     manifest = ok(setIfAccepts(manifest, "gate", { type: "object", properties: { go: { type: "boolean" } } }))
     manifest = ok(setIfInputBinding(manifest, "gate", "go", { kind: "literal", value: true }))
-    manifest = ok(setIfAs(manifest, "gate", "decision"))
     expect(await issueCodes(manifest)).toEqual([])
   })
 })
@@ -291,27 +293,6 @@ describe("parallel edits", () => {
     expect(node<ParallelNode>(labelled, "fan").label).toBe("Fan out")
     expect(node<ParallelNode>(ok(setParallelLabel(labelled, "fan", "")), "fan").label).toBeUndefined()
     expect(refusal(setParallelLabel(parallelManifest(), "gate", "x"))).toBe(STRUCTURE_EDIT_STRUCTURE_NOT_FOUND)
-  })
-
-  it("sets and removes accepts", () => {
-    const schema = { type: "object", properties: { n: { type: "integer" } } }
-    const withSchema = ok(setParallelAccepts(parallelManifest(), "fan", schema))
-    expect(node<ParallelNode>(withSchema, "fan").accepts).toEqual(schema)
-    expect(node<ParallelNode>(ok(setParallelAccepts(withSchema, "fan", undefined)), "fan").accepts).toBeUndefined()
-  })
-
-  it("sets as with an empty input, and removes it", () => {
-    const aliased = ok(setParallelAs(parallelManifest(), "fan", "work"))
-    expect(node<ParallelNode>(aliased, "fan").as).toBe("work")
-    expect(node<ParallelNode>(aliased, "fan").input).toEqual({})
-    expect(node<ParallelNode>(ok(setParallelAs(aliased, "fan", undefined)), "fan").as).toBeUndefined()
-    expect(refusal(setParallelAs(parallelManifest(), "fan", "9x"))).toBe(PANEL_EDIT_STATE_KEY)
-  })
-
-  it("binds inputs", () => {
-    const bound = ok(setParallelInputBinding(parallelManifest(), "fan", "doc", { kind: "ref", path: "state.doc" }))
-    expect(node<ParallelNode>(bound, "fan").input).toEqual({ doc: { $ref: "state.doc" } })
-    expect(refusal(setParallelInputBinding(parallelManifest(), "fan", "", { kind: "unset" }))).toBe(PANEL_EDIT_INPUT_KEY)
   })
 
   it("sets maxConcurrency, clears it, and refuses zero, negatives and fractions", () => {
@@ -349,7 +330,6 @@ describe("parallel edits", () => {
   it("a parallel edited through the panel still validates", async () => {
     let manifest = parallelManifest()
     manifest = ok(setParallelMaxConcurrency(manifest, "fan", 1))
-    manifest = ok(setParallelAs(manifest, "fan", "work"))
     manifest = ok(addParallelPath(manifest, "fan", [step("c")]))
     expect(await issueCodes(manifest)).toEqual([])
   })
@@ -396,20 +376,6 @@ describe("loop edits", () => {
     expect(refusal(setLoopDriver(ifManifest(), "gate", { kind: "unset" }))).toBe(STRUCTURE_EDIT_STRUCTURE_NOT_FOUND)
   })
 
-  it("ensureStructureAs allocates a free name from the id, once", () => {
-    const manifest = manifestOf({ ...loopOf("for"), id: "my-loop" }, { type: "if", id: "my-if", expression: "true", then: [step("t")] })
-    const draft = structuredClone(manifest)
-    const gate = node<IfNode>(draft, "my-if")
-    expect(ensureStructureAs(draft, gate)).toBe("my_if")
-    expect(gate.input).toEqual({})
-    expect(ensureStructureAs(draft, gate)).toBe("my_if")
-  })
-
-  it("ensureStructureAs picks another name when the id name is taken", () => {
-    const draft = manifestOf(step("g"), { type: "if", id: "g_", expression: "true", then: [step("t")] })
-    const gate = node<IfNode>(draft, "g_")
-    expect(ensureStructureAs(draft, gate)).not.toBe("g")
-  })
 })
 
 describe("loop mode changes", () => {

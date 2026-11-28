@@ -164,7 +164,6 @@ function collectStateKeys(nodes: readonly Node[], out: Set<string>): void {
       if (typeof node.as === "string") out.add(node.as)
       continue
     }
-    if (typeof node.as === "string") out.add(node.as)
     if (node.type === "loop") {
       if (typeof node.as === "string" && node.mode === "forEach") out.add(`${node.as}Index`)
       collectStateKeys(node.steps, out)

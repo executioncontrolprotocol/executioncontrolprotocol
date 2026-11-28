@@ -34,7 +34,6 @@ describe("sourcePortPropertySchema", () => {
       {
         type: "parallel",
         id: "p",
-        accepts: { type: "object", properties: { doc: { type: "object" } } },
         paths: [[], []],
       },
       {
@@ -52,8 +51,9 @@ describe("sourcePortPropertySchema", () => {
     expect(sourcePortPropertySchema(manifest, "ecp:accepts", "tier")).toMatchObject({ type: "string" })
     expect(sourcePortPropertySchema(manifest, "writer", "text")).toEqual({ type: "string" })
     expect(sourcePortPropertySchema(manifest, "writer", OUTPUT_HANDLE_ID).type).toBe("object")
-    expect(sourcePortPropertySchema(manifest, "gate", IF_THEN_HANDLE).type).toBe("object")
-    expect(sourcePortPropertySchema(manifest, "p", "path-1").type).toBe("object")
+    expect(sourcePortPropertySchema(manifest, "gate", IF_THEN_HANDLE)).toEqual({})
+    expect(sourcePortPropertySchema(manifest, "p", "path-1")).toEqual({})
+    expect(sourcePortPropertySchema(manifest, "p", "doc")).toEqual({})
     expect(sourcePortPropertySchema(manifest, "gate", "note")).toEqual({ type: "string" })
   })
 

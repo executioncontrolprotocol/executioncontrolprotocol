@@ -80,9 +80,7 @@ fail the step.
 **`if`:** resolve `input`, evaluate `expression` or `script` over frozen `input`. `true` runs
 `then`; `false`, a throw, a missing optional input, or a non-boolean result runs `else` when
 present; otherwise nothing runs. Event `if.select` with `side` (`"then"` / `"else"` / `null`) and
-`reason` (`"true"` / `"false"` / `"throw"` / `"missing"` / `"non-boolean"`). When `as` is set and
-the chosen side runs, the resolved `input` is written to `state.<as>` for the duration of that
-side (scoped; removed in `finally`, including after resume once the side finishes).
+`reason` (`"true"` / `"false"` / `"throw"` / `"missing"` / `"non-boolean"`).
 
 **Loop `for`:** read `input.count` once (`0..1000`). Each round clones the pre-loop parent snapshot,
 binds `state.<as>` to the index, runs the body on that copy, and stores exported keys per round.
@@ -97,7 +95,7 @@ Events `loop.start`, `loop.item.*`, `loop.end`. Step records use `<nodeId>#i<ind
 **`$ref` list (merge port):** read every path; exactly one present value wins (`null` counts);
 none present → `optional` / `fallback` / `ECP_REF_UNRESOLVED`; two present → `ECP_REF_AMBIGUOUS`.
 
-**`parallel`:** optional scoped `as` (same rules as `if`). Run each path as a sequence, at most
+**`parallel`:** run each path as a sequence, at most
 `maxConcurrency` paths at a time (paths start in array order). Paths share the run's state object;
 validation (03) guarantees they don't read each other's outputs or write the same key. If a path
 fails: abort the other paths (`AbortSignal`), wait for them to settle, fail the run with the

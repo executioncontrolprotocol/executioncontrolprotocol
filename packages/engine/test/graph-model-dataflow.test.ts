@@ -131,42 +131,31 @@ describe("graph model dataflow: loop body arrays", () => {
   })
 })
 
-describe("graph model dataflow: scoped as", () => {
-  it("does not leave a parallel's as visible after the parallel", async () => {
+describe("graph model dataflow: if side reads source", () => {
+  it("allows a then side step to read loop item state directly", async () => {
     const found = await errors(
       [
         {
-          type: "parallel",
-          id: "p",
-          accepts: { type: "object", properties: { q: { type: "string" } } },
-          input: { q: { $ref: "state.q" } },
-          as: "query",
-          paths: [[step("a", { $ref: "state.query.q" })], [step("b", { $ref: "state.query.q" })]],
+          type: "loop",
+          mode: "forEach",
+          id: "each",
+          as: "order",
+          input: { items: { $ref: "state.orders" } },
+          steps: [
+            {
+              type: "if",
+              id: "express",
+              accepts: { type: "object", properties: { order: { type: "object" } }, required: ["order"] },
+              input: { order: { $ref: "state.order" } },
+              expression: "input.order.speed === 'express'",
+              then: [step("fast", { $ref: "state.order" })],
+              else: [step("slow", { $ref: "state.order" })],
+            },
+          ],
         },
-        step("after", { $ref: "state.query" }),
       ],
-      { q: { type: "string" } },
+      { orders: { type: "array" } },
     )
-    expect(found).toEqual(["ECP_REF_UNRESOLVED /steps/1/input/value/$ref"])
-  })
-
-  it("does not leave an if's as visible after the if when both sides run nodes", async () => {
-    const found = await errors(
-      [
-        {
-          type: "if",
-          id: "pick",
-          accepts: { type: "object", properties: { q: { type: "string" } } },
-          input: { q: { $ref: "state.q" } },
-          expression: "input.q === 'x'",
-          as: "ctx",
-          then: [step("a", { $ref: "state.ctx.q" })],
-          else: [step("b", { $ref: "state.ctx.q" })],
-        },
-        step("after", { $ref: "state.ctx" }),
-      ],
-      { q: { type: "string" } },
-    )
-    expect(found).toEqual(["ECP_REF_UNRESOLVED /steps/1/input/value/$ref"])
+    expect(found).toEqual([])
   })
 })

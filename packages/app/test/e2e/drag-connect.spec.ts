@@ -203,36 +203,4 @@ test.describe("Drag data connections", () => {
     await expect.poll(() => readFileSync(manifestPath, "utf8")).not.toContain("state.writer.text")
   })
 
-  test("a branch from an if side port sets as on the if", async ({ page }) => {
-    writeFileSync(
-      manifestPath,
-      `${JSON.stringify(
-        {
-          schema: "@executioncontrolprotocol.execution",
-          version: "2.0",
-          steps: [
-            {
-              type: "if",
-              id: "gate",
-              expression: "true",
-              then: [{ id: "later", uses: "@executioncontrolprotocol/test.bounded", input: { text: "keep" }, as: "later" }],
-            },
-          ],
-        },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    )
-    await open(page)
-    await dragHandle(
-      page,
-      '[data-testid="ecp-if-gate"] .react-flow__handle[data-handleid="then"][data-handlepos="right"]',
-      '[data-testid="ecp-step-later"] .react-flow__handle[data-handleid="text"][data-handlepos="left"]',
-    )
-    await expect.poll(() => readFileSync(manifestPath, "utf8")).toContain('"as": "gate"')
-    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as ExecutionManifest
-    const later = (parsed.steps[0] as { then: Array<{ input?: { text?: unknown } }> }).then[0]
-    expect(later?.input?.text).toEqual({ $ref: "state.gate" })
-  })
 })

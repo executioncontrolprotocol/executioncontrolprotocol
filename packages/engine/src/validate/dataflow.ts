@@ -146,7 +146,6 @@ function walkIf(
   issues: ValidationIssue[],
   capabilities: Map<string, CapabilityEntry>,
 ): Env {
-  const entry = scopedIfEnv(node, env, ctx, issues)
   visitValues(node.input, node.accepts as JsonSchema | undefined, `${node.path}/input`, (value, schema, pointer) => {
     if (isRecord(value) && hasRef(value)) {
       checkRef(value, schema, pointer, node.id, env, ctx, issues)
@@ -155,15 +154,14 @@ function walkIf(
   const ifId = node.id ?? "if"
   const thenCtx: WalkContext = { ...ctx, scope: [...ctx.scope, { kind: "if", id: ifId, side: "then" }] }
   const elseCtx: WalkContext = { ...ctx, scope: [...ctx.scope, { kind: "if", id: ifId, side: "else" }] }
-  const thenEnv = walkNodes(node.then ?? [], cloneEnv(entry), thenCtx, issues, capabilities)
+  const thenEnv = walkNodes(node.then ?? [], cloneEnv(env), thenCtx, issues, capabilities)
   const elseNodes = node.else ?? []
-  const elseEnv = elseNodes.length > 0 ? walkNodes(elseNodes, cloneEnv(entry), elseCtx, issues, capabilities) : undefined
+  const elseEnv = elseNodes.length > 0 ? walkNodes(elseNodes, cloneEnv(env), elseCtx, issues, capabilities) : undefined
   const sides = elseEnv ? [thenEnv, elseEnv] : [thenEnv]
   const produced = new Set<string>()
   for (const sideEnv of sides) {
     for (const key of changedKeys(env, sideEnv)) produced.add(key)
   }
-  if (node.as && !env.has(node.as)) produced.delete(node.as)
   const next = cloneEnv(env)
   for (const key of produced) {
     const infos = sides
@@ -181,26 +179,6 @@ function walkIf(
       writeScope: infos[0]?.writeScope ?? ctx.scope,
     })
   }
-  return next
-}
-
-function scopedIfEnv(node: NodeLike, env: Env, ctx: WalkContext, issues: ValidationIssue[]): Env {
-  if (!node.as) return env
-  if (env.get(node.as)) {
-    issues.push(
-      issue(
-        "ECP_COMMIT_CONFLICT",
-        "error",
-        `Scoped as ${node.as} collides with an existing key.`,
-        `${node.path}/as`,
-        node.id,
-      ),
-    )
-    return env
-  }
-  const accepts = isRecord(node.accepts) ? (node.accepts as JsonSchema) : { type: "object" }
-  const next = cloneEnv(env)
-  next.set(node.as, { schema: accepts, certainty: "definite", producer: node.id ?? "if", writeScope: ctx.scope })
   return next
 }
 
@@ -326,11 +304,6 @@ function walkParallel(
   issues: ValidationIssue[],
   capabilities: Map<string, CapabilityEntry>,
 ): Env {
-  const outer = env
-  if (node.as) {
-    const accepts = isRecord(node.accepts) ? (node.accepts as JsonSchema) : { type: "object" }
-    env = scopedIfEnv({ ...node, as: node.as, accepts } as NodeLike, env, ctx, issues)
-  }
   const lines = node.paths ?? []
   const previews = lines.map((line) => new Set(collectAs(line)))
   const parId = node.id ?? "parallel"
@@ -364,7 +337,7 @@ function walkParallel(
       }
     }
   })
-  const next = cloneEnv(outer)
+  const next = cloneEnv(env)
   for (const [key, index] of owner) {
     const binding = lineEnvs[index]?.get(key)
     if (binding) next.set(key, binding)

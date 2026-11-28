@@ -8,7 +8,7 @@ import type {
   ScriptDescriptor,
   ValueMarker,
 } from "@executioncontrolprotocol/protocol"
-import { STATE_KEY_PATTERN, cloneManifest, freeStateKeyForId, locateNode } from "./manifest-walk.js"
+import { cloneManifest, locateNode } from "./manifest-walk.js"
 import {
   STRUCTURE_EDIT_STRUCTURE_NOT_FOUND,
   setLoopMode,
@@ -178,40 +178,6 @@ function applyBinding(holder: InputHolder, key: string, binding: InputBindingEdi
   return undefined
 }
 
-/** Valid `as` / `into` text, `undefined` for empty (remove), or a refusal reason. */
-function checkStateKey(value: string | undefined): { key: string | undefined } | { reason: string } {
-  if (value === undefined || value.trim() === "") return { key: undefined }
-  return STATE_KEY_PATTERN.test(value) ? { key: value } : { reason: PANEL_EDIT_STATE_KEY }
-}
-
-function setScopedAs(node: IfNode | ParallelNode, value: string | undefined): string | undefined {
-  const checked = checkStateKey(value)
-  if ("reason" in checked) return checked.reason
-  if (checked.key === undefined) {
-    delete node.as
-    return undefined
-  }
-  node.as = checked.key
-  // `as` requires `input`; an empty object keeps the node valid until the user binds an input.
-  node.input ??= {}
-  return undefined
-}
-
-/**
- * Give an `if` or `parallel` an `as` when it has none (a free name derived from its id) and make sure `input` exists,
- * so a node inside can bind its input. Returns the `as`. Mutates `node`.
- * @category App
- */
-export function ensureStructureAs(draft: ExecutionManifest, node: IfNode | ParallelNode): string {
-  if (node.as) {
-    node.input ??= {}
-    return node.as
-  }
-  node.as = freeStateKeyForId(draft, node.id)
-  node.input ??= {}
-  return node.as
-}
-
 function conditionFormOf(holder: ConditionHolder): ConditionForm {
   if (holder.script !== undefined) return "script"
   if (holder.expression !== undefined) return "expression"
@@ -320,15 +286,6 @@ export function setIfConditionText(manifest: ExecutionManifest, ifId: string, te
 }
 
 /**
- * Set or clear an `if`'s `as` (the scoped alias of its input). Setting it adds an empty `input` when there is none,
- * because `as` requires `input`.
- * @category App
- */
-export function setIfAs(manifest: ExecutionManifest, ifId: string, as: string | undefined): StructureEditResult {
-  return editStructure<IfNode>(manifest, ifId, ["if"], (node) => setScopedAs(node, as))
-}
-
-/**
  * Bind, set or clear one of an `if`'s inputs.
  * @category App
  */
@@ -350,39 +307,6 @@ export function setParallelLabel(manifest: ExecutionManifest, parallelId: string
     setOptionalText(node, label)
     return undefined
   })
-}
-
-/**
- * Set or clear a `parallel`'s `accepts` schema.
- * @category App
- */
-export function setParallelAccepts(
-  manifest: ExecutionManifest,
-  parallelId: string,
-  accepts: Record<string, unknown> | undefined,
-): StructureEditResult {
-  return editStructure<ParallelNode>(manifest, parallelId, ["parallel"], (node) => setOptionalSchema(node, "accepts", accepts))
-}
-
-/**
- * Set or clear a `parallel`'s `as`; setting it adds an empty `input` when there is none.
- * @category App
- */
-export function setParallelAs(manifest: ExecutionManifest, parallelId: string, as: string | undefined): StructureEditResult {
-  return editStructure<ParallelNode>(manifest, parallelId, ["parallel"], (node) => setScopedAs(node, as))
-}
-
-/**
- * Bind, set or clear one of a `parallel`'s inputs.
- * @category App
- */
-export function setParallelInputBinding(
-  manifest: ExecutionManifest,
-  parallelId: string,
-  key: string,
-  binding: InputBindingEdit,
-): StructureEditResult {
-  return editStructure<ParallelNode>(manifest, parallelId, ["parallel"], (node) => applyBinding(node as InputHolder, key, binding))
 }
 
 /**

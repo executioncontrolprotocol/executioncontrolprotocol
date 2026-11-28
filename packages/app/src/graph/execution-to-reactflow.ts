@@ -44,8 +44,6 @@ import type {
 } from "./types.js"
 import {
   EMPTY_INPUT_PORT_ID,
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
   LOOP_COUNT_HANDLE,
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
@@ -162,10 +160,6 @@ function renderStep(node: StepNode, ctx: EncodeContext): RenderSegment {
 
 function ifPorts(node: IfNode): { inputs: ReactFlowPort[]; outputs: ReactFlowPort[] } {
   const inputs = portsFromJsonSchemaObject(node.accepts)
-  const outputs: ReactFlowPort[] = [
-    { id: IF_THEN_HANDLE, name: "then", typeLabel: "unknown" },
-    { id: IF_ELSE_HANDLE, name: "else", typeLabel: "unknown" },
-  ]
   if (node.input) {
     for (const [key, value] of Object.entries(node.input)) {
       const paths = refPathsFromValue(value)
@@ -177,7 +171,7 @@ function ifPorts(node: IfNode): { inputs: ReactFlowPort[]; outputs: ReactFlowPor
       }
     }
   }
-  return { inputs: withEmptyInputPort(inputs), outputs }
+  return { inputs: withEmptyInputPort(inputs), outputs: [] }
 }
 
 function ifReactFlowNode(node: IfNode): ReactFlowNode {
@@ -186,7 +180,6 @@ function ifReactFlowNode(node: IfNode): ReactFlowNode {
     controlKind: "if",
     label: node.label ?? node.id,
     ...(node.expression !== undefined ? { expression: node.expression } : {}),
-    ...(node.as !== undefined ? { as: node.as } : {}),
     inputs: ports.inputs,
     outputs: ports.outputs,
   }
@@ -194,13 +187,12 @@ function ifReactFlowNode(node: IfNode): ReactFlowNode {
 }
 
 function parallelPorts(node: ParallelNode): { inputs: ReactFlowPort[]; outputs: ReactFlowPort[] } {
-  const inputs = portsFromJsonSchemaObject(node.accepts)
   const outputs = node.paths.map((_, index) => ({
     id: `${PARALLEL_PATH_HANDLE_PREFIX}${index + 1}`,
     name: `path ${index + 1}`,
     typeLabel: "unknown",
   }))
-  return { inputs: withEmptyInputPort(inputs), outputs }
+  return { inputs: [], outputs }
 }
 
 function parallelReactFlowNode(node: ParallelNode): ReactFlowNode {
@@ -209,7 +201,6 @@ function parallelReactFlowNode(node: ParallelNode): ReactFlowNode {
     controlKind: "parallel",
     label: node.label ?? node.id,
     pathCount: node.paths.length,
-    ...(node.as !== undefined ? { as: node.as } : {}),
     inputs: ports.inputs,
     outputs: ports.outputs,
   }

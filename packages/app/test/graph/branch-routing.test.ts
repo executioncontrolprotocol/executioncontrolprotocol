@@ -145,10 +145,10 @@ describe("computeBranchRoutes", () => {
     expect(Math.abs(midY - (ship.y + ship.height / 2))).toBeLessThan(48)
   })
 
-  it("if-in-loop: Express to Pick fast uses the then port neck", () => {
+  it("if-in-loop: loop item to Pick fast routes through the body", () => {
     const manifest = loadPattern("if-in-loop.ecp.json")
     const routes = routesFor(manifest)
-    const d = edgeRoute(manifest, routes, "express", "pick-fast")
+    const d = edgeRoute(manifest, routes, "each-order", "pick-fast")
     expect(d.startsWith("M")).toBe(true)
     expect(d).toContain("C")
     const laid = executionToReactFlow(manifest).nodes
@@ -235,10 +235,10 @@ describe("computeBranchRoutes", () => {
     }
   })
 
-  it("Express? then port to Pick fast stays inside the then band", () => {
+  it("loop item into Pick fast stays inside the then band", () => {
     const manifest = loadPattern("if-in-loop.ecp.json")
     const routes = routesFor(manifest)
-    const d = edgeRoute(manifest, routes, "express", "pick-fast")
+    const d = edgeRoute(manifest, routes, "each-order", "pick-fast")
     const boxes = railBandBoxes(manifest.steps ?? [], executionToReactFlow(manifest).nodes)
     const thenBand = boxes.find((shape) => shape.testId === "ecp-side-express-then")?.box
     expect(thenBand).toBeDefined()

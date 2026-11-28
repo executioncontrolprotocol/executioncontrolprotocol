@@ -569,32 +569,15 @@ async function runIf(
 ): Promise<void> {
   const restored = runtime.cursor.choices[node.id]
   let side: "then" | "else" | null = restored ?? null
-  let input: Record<string, unknown> | undefined
   if (restored === undefined) {
     const decided = await decideIfSide(node, state, runtime)
     side = decided.side
-    input = decided.input
     if (side !== null) runtime.cursor.choices[node.id] = side
     emit("if.select", { nodeId: node.id, side, reason: decided.reason })
   }
   if (side === null) return
-  const scopedAs = typeof node.as === "string" ? node.as : undefined
-  let wroteScoped = false
-  try {
-    if (scopedAs) {
-      // Resume: the condition isn't evaluated again, so the input is resolved here.
-      const value = input ?? (await resolveConditionInput(node, state, runtime).catch(() => undefined))
-      if (value !== undefined) {
-        assertScopedAsFree(state, scopedAs, nodePointer, runtime)
-        state[scopedAs] = value
-        wroteScoped = true
-      }
-    }
-    const list = side === "then" ? node.then : node.else
-    await runNodes(asNodes(list ?? []), state, runtime, emit, round, `${nodePointer}/${side}`)
-  } finally {
-    if (wroteScoped && scopedAs) delete state[scopedAs]
-  }
+  const list = side === "then" ? node.then : node.else
+  await runNodes(asNodes(list ?? []), state, runtime, emit, round, `${nodePointer}/${side}`)
 }
 
 async function decideIfSide(
@@ -643,17 +626,6 @@ async function evaluateConditionExpression(node: NodeLike, input: Record<string,
   throw Object.assign(new Error("If node is incomplete."), { code: "ECP_STEP_FAILED" })
 }
 
-function assertScopedAsFree(state: Record<string, unknown>, asKey: string, nodePointer: string, runtime: Runtime): void {
-  // On resume the saved state still holds the scoped value from the interrupted run.
-  if (runtime.deps.cursor !== undefined) return
-  if (Object.prototype.hasOwnProperty.call(state, asKey)) {
-    throw Object.assign(new Error(`Scoped as ${asKey} collides with existing state.`), {
-      code: "ECP_COMMIT_CONFLICT",
-      path: `${nodePointer}/as`,
-    })
-  }
-}
-
 function collectIds(nodes: NodeLike[]): string[] {
   const ids: string[] = []
   for (const node of nodes) {
@@ -677,44 +649,32 @@ async function runParallel(
   nodePointer: string,
 ): Promise<void> {
   const lines = Array.isArray(node.paths) ? node.paths : []
-  const scopedAs = typeof node.as === "string" ? node.as : undefined
-  let wroteScoped = false
-  try {
-    if (scopedAs) {
-      const resolved = await resolveConditionInput(node, state, runtime)
-      assertScopedAsFree(state, scopedAs, nodePointer, runtime)
-      state[scopedAs] = resolved
-      wroteScoped = true
-    }
-    const limit = node.maxConcurrency ?? runtime.deps.maxConcurrency ?? 4
-    const local = new AbortController()
-    const onParent = (): void => local.abort()
-    runtime.controller.signal.addEventListener("abort", onParent)
-    let failure: unknown
-    let cursor = 0
-    const workers = Array.from({ length: Math.min(limit, lines.length) }, async () => {
-      while (cursor < lines.length) {
-        const index = cursor
-        cursor += 1
-        const line = lines[index]
-        if (!line || local.signal.aborted) return
-        const child: Runtime = { ...runtime, controller: local }
-        try {
-          await runNodes(asNodes(line as never), state, child, emit, round, `${nodePointer}/paths/${index}`)
-        } catch (error) {
-          if (!failure) {
-            failure = error
-            local.abort()
-          }
+  const limit = node.maxConcurrency ?? runtime.deps.maxConcurrency ?? 4
+  const local = new AbortController()
+  const onParent = (): void => local.abort()
+  runtime.controller.signal.addEventListener("abort", onParent)
+  let failure: unknown
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, lines.length) }, async () => {
+    while (cursor < lines.length) {
+      const index = cursor
+      cursor += 1
+      const line = lines[index]
+      if (!line || local.signal.aborted) return
+      const child: Runtime = { ...runtime, controller: local }
+      try {
+        await runNodes(asNodes(line as never), state, child, emit, round, `${nodePointer}/paths/${index}`)
+      } catch (error) {
+        if (!failure) {
+          failure = error
+          local.abort()
         }
       }
-    })
-    await Promise.all(workers)
-    runtime.controller.signal.removeEventListener("abort", onParent)
-    if (failure) throw failure
-  } finally {
-    if (wroteScoped && scopedAs) delete state[scopedAs]
-  }
+    }
+  })
+  await Promise.all(workers)
+  runtime.controller.signal.removeEventListener("abort", onParent)
+  if (failure) throw failure
 }
 
 async function runLoopNode(

@@ -116,19 +116,14 @@ describe("drawing a branch into a start node or an end", () => {
     expect(node<IfNode>(next, "gate").input).toEqual({ mode: { $ref: "state.src" } })
   })
 
-  it("binds a step field to a parallel input and keeps its other inputs", () => {
-    const base = graph()
-    node<ParallelNode>(base, "fan").input = { keep: 1 }
-    const next = ok(connect(base, "src", "text", "fan", "doc"))
-    expect(node<ParallelNode>(next, "fan").input).toEqual({ keep: 1, doc: { $ref: "state.src.text" } })
+  it("refuses binding into a parallel data input", () => {
+    expect(refusal(connect(graph(), "src", "text", "fan", "doc"))).toBeTruthy()
   })
 
-  it("binds Inputs to an if, a parallel, and the loop driver", () => {
+  it("binds Inputs to an if and the loop driver", () => {
     const base = graph()
     const withIf = ok(connect(base, EXECUTION_ACCEPTS_NODE_ID, "mode", "gate", "mode"))
     expect(node<IfNode>(withIf, "gate").input).toEqual({ mode: { $ref: "state.mode" } })
-    const withParallel = ok(connect(base, EXECUTION_ACCEPTS_NODE_ID, "doc", "fan", "doc"))
-    expect(node<ParallelNode>(withParallel, "fan").input).toEqual({ doc: { $ref: "state.doc" } })
     const withDriver = ok(connect(base, EXECUTION_ACCEPTS_NODE_ID, "files", "lp", LOOP_ITEMS_HANDLE))
     expect(node<LoopNode>(withDriver, "lp").input).toEqual({ items: { $ref: "state.files" } })
   })
@@ -168,37 +163,19 @@ describe("drawing a branch into a start node or an end", () => {
     expect(node<StepNode>(next, "body").input?.n).toEqual({ $ref: "state.i" })
   })
 
-  it("sets as on an if when drawing from its then side, and uses it", () => {
-    const next = ok(connect(graph(), "gate", IF_THEN_HANDLE, "yes", "from"))
-    const gate = node<IfNode>(next, "gate")
-    expect(gate.as).toBe("gate")
-    expect(gate.input).toEqual({})
-    expect(node<StepNode>(next, "yes").input?.from).toEqual({ $ref: "state.gate" })
+  it("refuses a data branch from if then or else handles", () => {
+    expect(refusal(connect(graph(), "gate", IF_THEN_HANDLE, "yes", "from"))).toBe(CONNECTION_EDIT_HANDLE)
+    expect(refusal(connect(graph(), "gate", IF_ELSE_HANDLE, "no", "from"))).toBe(CONNECTION_EDIT_HANDLE)
   })
 
-  it("reuses the as an if already has", () => {
-    const base = graph()
-    const gate = node<IfNode>(base, "gate")
-    gate.as = "decision"
-    gate.input = { mode: "full" }
-    const next = ok(connect(base, "gate", IF_ELSE_HANDLE, "no", "from"))
-    expect(node<IfNode>(next, "gate").as).toBe("decision")
-    expect(node<IfNode>(next, "gate").input).toEqual({ mode: "full" })
-    expect(node<StepNode>(next, "no").input?.from).toEqual({ $ref: "state.decision" })
-  })
-
-  it("sets as on a parallel when drawing from a path port", () => {
-    const next = ok(connect(graph(), "fan", "path-1", "left", "from"))
-    const fan = node<ParallelNode>(next, "fan")
-    expect(fan.as).toBe("fan")
-    expect(fan.input).toEqual({})
-    expect(node<StepNode>(next, "left").input?.from).toEqual({ $ref: "state.fan" })
+  it("refuses a data branch from a parallel path handle", () => {
+    expect(refusal(connect(graph(), "fan", "path-1", "left", "from"))).toBe(CONNECTION_EDIT_HANDLE)
   })
 
   it("does not change the manifest it is given", () => {
     const base = graph()
     const before = JSON.stringify(base)
-    ok(connect(base, "gate", IF_THEN_HANDLE, "yes", "from"))
+    ok(connect(base, "src", "output", "gate", "mode"))
     expect(JSON.stringify(base)).toBe(before)
   })
 
@@ -321,7 +298,6 @@ describe("deleting a branch", () => {
 
   it.each([
     ["an if input", "gate", "mode"],
-    ["a parallel input", "fan", "doc"],
     ["the loop driver", "lp", LOOP_ITEMS_HANDLE],
   ])("removes the $ref into %s", (_label, target, handle) => {
     const driverBase: ExecutionManifest = {
@@ -352,7 +328,7 @@ describe("deleting a branch", () => {
     const edge = edgeTo(drawn, target, handle)
     expect(connectorDeletePreview(drawn, edge).ok).toBe(true)
     const removed = ok(deleteConnector(drawn, edge))
-    const holder = node<IfNode | ParallelNode | LoopNode>(removed, target)
+    const holder = node<IfNode | LoopNode>(removed, target)
     const key = target === "lp" ? "items" : handle
     if (target === "lp") {
       expect((holder as { input?: Record<string, unknown> }).input?.items).toBeUndefined()
@@ -557,22 +533,20 @@ describe("adding a node", () => {
 })
 
 describe("ports of start nodes and ends on the document", () => {
-  it("finds the ports of an if, a parallel and an end", () => {
+  it("finds path ports on parallel and loop ports on the document", () => {
     const doc = executionToReactFlow(graph())
-    expect(portOnDocument(doc, "gate", IF_THEN_HANDLE, "output")?.id).toBe(IF_THEN_HANDLE)
-    expect(portOnDocument(doc, "gate", IF_ELSE_HANDLE, "output")?.id).toBe(IF_ELSE_HANDLE)
+    expect(portOnDocument(doc, "gate", IF_THEN_HANDLE, "output")).toBeUndefined()
     expect(portOnDocument(doc, "fan", "path-1", "output")?.id).toBe("path-1")
     expect(portOnDocument(doc, endMarkerId("lp", "loop"), "value", "input")).toBeUndefined()
     expect(portOnDocument(doc, "lp", LOOP_ITEMS_HANDLE, "input")?.id).toBe(LOOP_ITEMS_HANDLE)
   })
 
-  it("finds if and parallel input ports declared by accepts", () => {
+  it("finds if input ports declared by accepts", () => {
     const base = graph()
     node<IfNode>(base, "gate").accepts = { type: "object", properties: { mode: { type: "string" } } }
-    node<ParallelNode>(base, "fan").accepts = { type: "object", properties: { doc: { type: "string" } } }
     const doc = executionToReactFlow(base)
     expect(portOnDocument(doc, "gate", "mode", "input")?.id).toBe("mode")
-    expect(portOnDocument(doc, "fan", "doc", "input")?.id).toBe("doc")
+    expect(portOnDocument(doc, "fan", "doc", "input")).toBeUndefined()
   })
 
   it("keeps loop end nodes on the canvas without data ports", () => {
@@ -599,7 +573,7 @@ describe("ports of start nodes and ends on the document", () => {
     expect(refusalOf("body", "output", endMarkerId("lp", "loop"), "value")).toBe(CONNECTION_EDIT_HANDLE)
     expect(refusalOf("last", "output", "gate", "mode")).toBe(CONNECTION_EDIT_ORDER)
     expect(refusalOf("src", "output", "gate", "nope")).toBe(CONNECTION_EDIT_HANDLE)
-    expect(refusalOf("gate", IF_THEN_HANDLE, "gate", "mode")).toBe(CONNECTION_EDIT_SELF)
+    expect(refusalOf("gate", IF_THEN_HANDLE, "gate", "mode")).toBe(CONNECTION_EDIT_HANDLE)
   })
 
   it("refuses a branch into a disconnected start node", () => {
