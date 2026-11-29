@@ -5,23 +5,7 @@ import {
   positionStorageKey,
   prunePositionOverrides,
 } from "../../src/graph/positions.js"
-import type { ReactFlowDocument, ReactFlowFrameData, ReactFlowNode } from "../../src/graph/types.js"
-
-function frameNode(id: string, members: string[], childFrameIds: string[], depth: number): ReactFlowNode {
-  return {
-    id,
-    type: "ecp-frame",
-    position: { x: 0, y: 0 },
-    style: { width: 400, height: 300, pointerEvents: "none" },
-    data: {
-      structureId: id,
-      structureKind: "loop",
-      memberNodeIds: members,
-      childFrameIds,
-      depth,
-    } satisfies ReactFlowFrameData,
-  }
-}
+import type { ReactFlowDocument, ReactFlowNode } from "../../src/graph/types.js"
 
 function step(id: string, x: number, y: number): ReactFlowNode {
   return {
@@ -55,22 +39,16 @@ describe("parsePositionOverrides", () => {
 })
 
 describe("placeWithOverrides", () => {
-  it("moves overridden nodes and rebuilds the frame", () => {
+  it("moves overridden nodes and leaves the rest and the edges alone", () => {
     const document: ReactFlowDocument = {
-      nodes: [
-        step("a", 0, 0),
-        step("b", 400, 0),
-        frameNode("ecp:frame:loop", ["a", "b"], [], 0),
-      ],
+      nodes: [step("a", 0, 0), step("b", 400, 0)],
       edges: [],
     }
     const placed = placeWithOverrides(document, { a: { x: 100, y: 50 } })
-    const a = placed.nodes.find((node) => node.id === "a")!
-    const b = placed.nodes.find((node) => node.id === "b")!
-    expect(a.position).toEqual({ x: 100, y: 50 })
-    expect(b.position).toEqual({ x: 400, y: 0 })
-    const frame = placed.nodes.find((node) => node.type === "ecp-frame")!
-    expect(frame.position.x).toBeLessThanOrEqual(100)
+    expect(placed.nodes.find((node) => node.id === "a")!.position).toEqual({ x: 100, y: 50 })
+    expect(placed.nodes.find((node) => node.id === "b")!.position).toEqual({ x: 400, y: 0 })
+    expect(placed.edges).toBe(document.edges)
+    expect(document.nodes[0]!.position).toEqual({ x: 0, y: 0 })
   })
 
   it("ignores overrides for unknown ids", () => {
@@ -81,14 +59,23 @@ describe("placeWithOverrides", () => {
 })
 
 describe("prunePositionOverrides", () => {
-  it("drops removed and frame ids, keeps pending inserts", () => {
+  it("drops removed ids and keeps pending inserts", () => {
     const previous = new Set(["a", "b"])
     const next = new Set(["a"])
-    const frames = new Set(["ecp:frame:b"])
-    const overrides = { a: { x: 0, y: 0 }, b: { x: 1, y: 1 }, pending: { x: 2, y: 2 }, "ecp:frame:b": { x: 3, y: 3 } }
-    expect(prunePositionOverrides(overrides, previous, next, frames)).toEqual({
+    const overrides = {
+      a: { x: 0, y: 0 },
+      b: { x: 1, y: 1 },
+      pending: { x: 2, y: 2 },
+    }
+    expect(prunePositionOverrides(overrides, previous, next)).toEqual({
       a: { x: 0, y: 0 },
       pending: { x: 2, y: 2 },
     })
+  })
+
+  it("keeps everything when no id was removed", () => {
+    const ids = new Set(["a", "b"])
+    const overrides = { a: { x: 0, y: 0 }, b: { x: 1, y: 1 } }
+    expect(prunePositionOverrides(overrides, ids, ids)).toEqual(overrides)
   })
 })

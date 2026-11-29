@@ -9,14 +9,15 @@ import {
 import type { ReactFlowEdge } from "./types.js"
 
 /**
- * Canvas selection mapped to a delete edit.
+ * Canvas selection mapped to a delete edit: a start node (`if` / `parallel` / `loop`) is removed and its nodes stay,
+ * a branch loses its `$ref`; a flow line detaches its suffix.
  * @category App
  */
 export type DeleteSelection =
   | { kind: "none" }
   | { kind: "steps"; stepIds: readonly string[] }
   | { kind: "structure"; structureId: string }
-  | { kind: "connector"; edge: ReactFlowEdge; level: number }
+  | { kind: "connector"; edge: ReactFlowEdge }
 
 /**
  * Pure Delete / Backspace dispatch for the graph selection.
@@ -41,18 +42,18 @@ export function deleteSelection(
   if (selection.kind === "structure") {
     return unwrapStructure(manifest, selection.structureId)
   }
-  const preview = connectorDeletePreview(manifest, selection.edge, selection.level)
+  const preview = connectorDeletePreview(manifest, selection.edge)
   if (!preview.ok) return { ok: false, reason: preview.reason }
-  return deleteConnector(manifest, selection.edge, selection.level)
+  return deleteConnector(manifest, selection.edge)
 }
 
 /**
- * Whether `structureId` selects a branch, parallel, or loop container (not a step).
+ * Whether `structureId` is the id of a start node (`if`, `parallel` or `loop`), not a step.
  * @category App
  */
 export function isStructureHeaderSelection(manifest: ExecutionManifest, structureId: string): boolean {
   const hit = findNodePlacement(manifest.steps, structureId)
   if (!hit) return false
   const node = hit.parent[hit.index]
-  return node.type === "branch" || node.type === "parallel" || node.type === "loop"
+  return node.type === "if" || node.type === "parallel" || node.type === "loop"
 }

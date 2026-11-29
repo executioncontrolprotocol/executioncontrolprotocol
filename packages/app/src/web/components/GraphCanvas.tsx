@@ -17,30 +17,39 @@ import {
 } from "@xyflow/react"
 import type { ExecutionManifest, ValidationIssue } from "@executioncontrolprotocol/protocol"
 import {
-  armRunState,
+  appendEmptyParallelPath,
+  connectFlow,
+  connectFlowTarget,
   connectInputAndAttach,
   connectInputTarget,
   dataConnectionRefusal,
   deleteConnector,
   deleteStep,
+  FLOW_DO_HANDLE,
+  FLOW_EDIT_HANDLE,
+  flowConnectionRefusal,
+  flowEdgeAtPointInDocument,
+  flowEdges,
+  isValidFlowConnection,
+  placementForFlowEdge,
+  ifSidesByNodeId,
   isDataHandle,
+  isFlowEdgeUntaken,
+  isFlowHandle,
+  isUntakenSide,
+  isStructureHeaderSelection,
   isValidDataConnection,
   placementForConnectionOrigin,
   portOnDocument,
   removeStructure,
-  routeDeleteTarget,
   unwrapStructure,
   wrapSelectionIds,
   wrapSteps,
   CONNECTION_EDIT_INCOMPATIBLE,
-  type ReactFlowRouteEdgeData,
-  frameBounds,
   type AddStepPlacement,
-  type FrameMembership,
+  type IfSideRef,
   type PositionOverrides,
   type ReactFlowDocument,
-  type ReactFlowFrameData,
-  type ReactFlowNode,
   type ReactFlowPort,
   type ReactFlowStepData,
   type ReactFlowStepStatus,
@@ -51,14 +60,12 @@ import { EXECUTION_ACCEPTS_NODE_ID, EXECUTION_RETURNS_NODE_ID } from "../../grap
 import { findNodePlacement } from "../../graph/manifest-walk.js"
 import { openCanvasContextMenu } from "../lib/canvas-context-menu.js"
 import { CanvasMenu, type CanvasMenuState } from "./CanvasMenu.js"
+import { EcpConnectionLine } from "./EcpConnectionLine.js"
 import { EcpDataEdge } from "./EcpDataEdge.js"
-import { EcpFrameNode } from "./EcpFrameNode.js"
+import { EcpFlowEdge } from "./EcpFlowEdge.js"
+import { EcpControlNode, type EcpControlNodeData } from "./EcpControlNode.js"
 import { EcpIoNode } from "./EcpIoNode.js"
-import { EcpRouteEdge } from "./EcpRouteEdge.js"
 import { EdgeMenuContext, type EdgeMenuContextValue } from "./edge-menu-context.js"
-import { FrameActionsContext, type FrameActionsContextValue } from "./frame-actions-context.js"
-import { RouteEdgeSelectionContext, type RouteEdgeSelectionContextValue } from "./route-edge-selection-context.js"
-import { EcpLoopNode, type EcpLoopNodeData } from "./EcpLoopNode.js"
 import { EcpStepNode, type EcpStepNodeData } from "./EcpStepNode.js"
 import { CanvasEditContext } from "./canvas-edit-context.js"
 import type { CapabilityOriginPort } from "./CapabilityMenu.js"
@@ -66,22 +73,21 @@ import type { CapabilityOriginPort } from "./CapabilityMenu.js"
 const nodeTypes = {
   "ecp-step": EcpStepNode,
   "ecp-io": EcpIoNode,
-  "ecp-frame": EcpFrameNode,
-  "ecp-loop": EcpLoopNode,
+  "ecp-loop": EcpControlNode,
+  "ecp-if": EcpControlNode,
+  "ecp-parallel": EcpControlNode,
 }
-const edgeTypes = { "ecp-data": EcpDataEdge, "ecp-route": EcpRouteEdge }
-const EDGE_INTERACTION_WIDTH = 20
+const edgeTypes = { "ecp-data": EcpDataEdge, "ecp-flow": EcpFlowEdge }
+const EDGE_INTERACTION_WIDTH = 36
 const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1.2 }
 
 /**
- * Selected edge on the canvas, including the route level for stacked pills.
+ * Selected data branch on the canvas.
  * @category App
  */
 export interface SelectedEdge {
   /** Published edge id. */
   edgeId: string
-  /** Index into `levels` on a route edge (`0` for data edges and path clicks). */
-  level: number
 }
 
 /**
@@ -116,7 +122,9 @@ export interface GraphCanvasProps {
   selectedStepIds: readonly string[]
   /** True while a run is busy or a replay is selected. */
   readOnly: boolean
-  /** Selected edge and route level, when any. */
+  /** Allow step drags for position overrides only (run replay). */
+  positionDragOnly?: boolean
+  /** Selected data branch, when any. */
   selectedEdge?: SelectedEdge
   /** Called with the clicked node id, or undefined when the pane is clicked. */
   onSelect: (id: string | undefined) => void
@@ -162,6 +170,10 @@ function topLevelPlacement(manifest: ExecutionManifest, selectedId: string | und
   return { kind: "top", after: selectedId }
 }
 
+function findStepNode(document: ReactFlowDocument, nodeId: string): boolean {
+  return document.nodes.some((node) => node.id === nodeId && node.type === "ecp-step")
+}
+
 function stepStatus(run: RunGraphState, id: string): ReactFlowStepStatus | undefined {
   const step = run.steps[id]
   if (step) return step.status
@@ -182,37 +194,6 @@ function connectedHandles(document: ReactFlowDocument): {
   return { targets, sources }
 }
 
-function structureIdFromSelection(
-  document: ReactFlowDocument,
-  selectedId: string | undefined,
-): string | undefined {
-  if (!selectedId) return undefined
-  const frame = document.nodes.find(
-    (node) => node.type === "ecp-frame" && (node.data as ReactFlowFrameData).structureId === selectedId,
-  )
-  if (frame) return selectedId
-  const loop = document.nodes.find((node) => node.type === "ecp-loop" && node.id === selectedId)
-  if (loop) return selectedId
-  return undefined
-}
-
-function frameAtFlowPoint(document: ReactFlowDocument, point: { x: number; y: number }): ReactFlowNode | undefined {
-  const hit = document.nodes
-    .filter((node) => node.type === "ecp-frame")
-    .filter((frame) => {
-      const w = frame.style?.width ?? 0
-      const h = frame.style?.height ?? 0
-      return (
-        point.x >= frame.position.x &&
-        point.y >= frame.position.y &&
-        point.x <= frame.position.x + w &&
-        point.y <= frame.position.y + h
-      )
-    })
-    .sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))
-  return hit[0]
-}
-
 function buildNodes(
   document: ReactFlowDocument,
   run: RunGraphState,
@@ -220,9 +201,13 @@ function buildNodes(
   selectedId: string | undefined,
   selectedStepIds: readonly string[],
   readOnly: boolean,
+  positionDragOnly: boolean,
+  ifSides: ReadonlyMap<string, readonly IfSideRef[]>,
 ): Node[] {
   const { targets, sources } = connectedHandles(document)
   const dataConnectable = !readOnly
+  const nodeDraggable = !readOnly || positionDragOnly
+  const choices = run.choices
   return document.nodes.map((node) => {
     const connected = {
       connectedTargetHandles: targets.get(node.id) ?? [],
@@ -232,7 +217,8 @@ function buildNodes(
     if (node.type === "ecp-step") {
       const runStep = run.steps[node.id]
       const issues = nodeErrors[node.id] ?? []
-      const status = stepStatus(run, node.id)
+      let status = stepStatus(run, node.id)
+      if (isUntakenSide(ifSides.get(node.id), choices)) status = "skipped"
       const stepData = node.data as ReactFlowStepData
       const step: EcpStepNodeData = {
         ...stepData,
@@ -249,62 +235,56 @@ function buildNodes(
     } else if (node.type === "ecp-loop") {
       const loopRun = run.loopItems[node.id]
       const loopRound = run.loops[node.id]
-      const loopNode: EcpLoopNodeData = {
-        ...(node.data as EcpLoopNodeData),
+      const loopNode: EcpControlNodeData = {
+        ...(node.data as EcpControlNodeData),
         dataConnectable,
         ...connected,
         ...(loopRun ? { done: loopRun.done, count: loopRun.count } : {}),
         ...(loopRound ? { round: loopRound.round } : {}),
       }
       data = loopNode as unknown as Record<string, unknown>
+    } else if (node.type === "ecp-if") {
+      const choice = run.choices[node.id]
+      data = {
+        ...node.data,
+        ...connected,
+        dataConnectable,
+        ...(choice !== undefined ? { choiceSide: choice } : {}),
+      }
     } else {
       data = { ...node.data, ...connected, dataConnectable }
     }
-    if (node.type === "ecp-frame") {
-      return {
-        id: node.id,
-        type: node.type,
-        position: node.position,
-        data: { ...(node.data as ReactFlowFrameData) } as unknown as Record<string, unknown>,
-        zIndex: node.zIndex ?? 0,
-        selectable: false,
-        draggable: false,
-        connectable: false,
-        deletable: false,
-        focusable: false,
-        ...(node.style?.width !== undefined
-          ? {
-              style: {
-                width: node.style.width,
-                height: node.style?.height,
-                pointerEvents: "none",
-              },
-            }
-          : {}),
-      }
-    }
+    const nodeDimmed = isUntakenSide(ifSides.get(node.id), choices)
     const stepSelected = node.type === "ecp-step" && selectedStepIds.includes(node.id)
-    const loopSelected = node.type === "ecp-loop" && selectedId === node.id
+    const structureSelected =
+      selectedId === node.id &&
+      (node.type === "ecp-loop" || node.type === "ecp-if" || node.type === "ecp-parallel")
     return {
       id: node.id,
       type: node.type,
       position: node.position,
       data,
-      selected: stepSelected || loopSelected || (node.type === "ecp-io" && selectedId === node.id),
+      selected: stepSelected || structureSelected || (node.type === "ecp-io" && selectedId === node.id),
       zIndex: 1000,
       connectable: dataConnectable,
       deletable: false,
-      ...(node.style?.width !== undefined ? { style: { width: node.style.width } } : {}),
+      draggable: nodeDraggable,
+      className: nodeDimmed ? "ecp-rf-node--dimmed" : undefined,
+      ...(node.style?.width !== undefined ? { style: { width: node.style.width, height: node.style.height } } : {}),
     }
   })
 }
 
-function buildEdges(document: ReactFlowDocument, run: RunGraphState, selectedEdge?: SelectedEdge): Edge[] {
+function buildEdges(
+  document: ReactFlowDocument,
+  run: RunGraphState,
+  ifSides: ReadonlyMap<string, readonly IfSideRef[]>,
+  selectedEdge?: SelectedEdge,
+): Edge[] {
   const edges: Edge[] = []
   for (const edge of document.edges) {
-    if (edge.data.kind === "route") {
-      const armState = armRunState(edge.data, run)
-      const stateClass = armState === "idle" ? "" : ` ecp-rf-edge--${armState}`
+    if (edge.data.kind === "data") {
+      if (!edge.sourceHandle || !edge.targetHandle) continue
       const selected = edge.id === selectedEdge?.edgeId
       edges.push({
         id: edge.id,
@@ -312,30 +292,36 @@ function buildEdges(document: ReactFlowDocument, run: RunGraphState, selectedEdg
         target: edge.target,
         sourceHandle: edge.sourceHandle,
         targetHandle: edge.targetHandle,
-        type: "ecp-route",
-        data: { ...edge.data, armState },
-        className: `ecp-rf-edge--route${stateClass}${selected ? " ecp-rf-edge--selected" : ""}`,
+        type: "ecp-data",
+        data: { ...edge.data },
+        className: `ecp-rf-edge--data${selected ? " ecp-rf-edge--selected" : ""}`,
         interactionWidth: EDGE_INTERACTION_WIDTH,
+        zIndex: 500,
         selectable: true,
         selected,
       })
       continue
     }
-    if (edge.data.kind !== "data" || !edge.sourceHandle || !edge.targetHandle) continue
-    const selected = edge.id === selectedEdge?.edgeId
-    edges.push({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      sourceHandle: edge.sourceHandle,
-      targetHandle: edge.targetHandle,
-      type: "ecp-data",
-      data: { ...edge.data },
-      className: `ecp-rf-edge--data${selected ? " ecp-rf-edge--selected" : ""}`,
-      interactionWidth: EDGE_INTERACTION_WIDTH,
-      selectable: true,
-      selected,
-    })
+    if (edge.data.kind === "flow") {
+      const dimmed = isFlowEdgeUntaken(edge, ifSides, run.choices)
+      const selected = edge.id === selectedEdge?.edgeId
+      edges.push({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle,
+        targetHandle: edge.targetHandle,
+        type: "ecp-flow",
+        data: { ...edge.data },
+        className: `ecp-rf-edge--flow${dimmed ? " ecp-rf-edge--dimmed" : ""}${selected ? " ecp-rf-edge--selected" : ""}`,
+        zIndex: selected ? 550 : 400,
+        interactionWidth: EDGE_INTERACTION_WIDTH,
+        selectable: true,
+        selected,
+        deletable: false,
+        focusable: true,
+      })
+    }
   }
   return edges
 }
@@ -350,40 +336,6 @@ function FocusNode({ focus }: { focus?: FocusRequest }) {
     return () => cancelAnimationFrame(frame)
   }, [fitView, focus])
   return null
-}
-
-function frameMembershipFromNodes(nodes: readonly Node[]): FrameMembership[] {
-  const out: FrameMembership[] = []
-  for (const node of nodes) {
-    if (node.type !== "ecp-frame") continue
-    const data = node.data as unknown as ReactFlowFrameData
-    out.push({
-      frameId: node.id,
-      memberNodeIds: data.memberNodeIds,
-      childFrameIds: data.childFrameIds,
-      depth: data.depth,
-    })
-  }
-  return out
-}
-
-function applyFrameBoundsToNodes(nodes: Node[]): Node[] {
-  const rects = frameBounds(nodes, frameMembershipFromNodes(nodes))
-  return nodes.map((node) => {
-    if (node.type !== "ecp-frame") return node
-    const rect = rects.get(node.id)
-    if (!rect) return node
-    return {
-      ...node,
-      position: { x: rect.x, y: rect.y },
-      style: {
-        ...(node.style ?? {}),
-        width: rect.width,
-        height: rect.height,
-        pointerEvents: "none",
-      },
-    }
-  })
 }
 
 function CaptureFlowProjection() {
@@ -476,6 +428,7 @@ function GraphCanvasBody({
   selectedId,
   selectedStepIds,
   readOnly,
+  positionDragOnly = false,
   selectedEdge,
   onSelect,
   onSelectSteps,
@@ -492,29 +445,17 @@ function GraphCanvasBody({
   undoDisabled,
   redoDisabled,
 }: GraphCanvasProps) {
+  const ifSides = useMemo(() => ifSidesByNodeId(manifest), [manifest])
   const built = useMemo(
-    () => buildNodes(document, run, nodeErrors, selectedId, selectedStepIds, readOnly),
-    [document, run, nodeErrors, selectedId, selectedStepIds, readOnly],
+    () => buildNodes(document, run, nodeErrors, selectedId, selectedStepIds, readOnly, positionDragOnly, ifSides),
+    [document, run, nodeErrors, selectedId, selectedStepIds, readOnly, positionDragOnly, ifSides],
   )
-  const edges = useMemo(() => buildEdges(document, run, selectedEdge), [document, run, selectedEdge])
+  const edges = useMemo(() => buildEdges(document, run, ifSides, selectedEdge), [document, run, ifSides, selectedEdge])
   const [menu, setMenu] = useState<CanvasMenuState | undefined>(undefined)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | undefined>(undefined)
   const screenToFlowRef = useRef<
     ((position: { x: number; y: number }) => { x: number; y: number }) | undefined
   >(undefined)
-  const selectedStructureId = useMemo(() => structureIdFromSelection(document, selectedId), [document, selectedId])
-  const routeSelection = useMemo<RouteEdgeSelectionContextValue>(
-    () => ({
-      selectedEdgeId: selectedEdge?.edgeId,
-      selectedLevel: selectedEdge?.level,
-      select: (edgeId, level) => {
-        onSelect(undefined)
-        onSelectSteps([])
-        onSelectEdge({ edgeId, level })
-      },
-    }),
-    [onSelect, onSelectEdge, onSelectSteps, selectedEdge?.edgeId, selectedEdge?.level],
-  )
   const [nodes, setNodes] = useState<Node[]>(built)
 
   useEffect(() => {
@@ -530,72 +471,49 @@ function GraphCanvasBody({
         if (dragPos) next = { ...next, position: dragPos, dragging: true }
         return next
       })
-      return dragging.size > 0 ? applyFrameBoundsToNodes(merged) : merged
+      return merged
     })
   }, [built])
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const kept = changes.filter((change) => change.type === "dimensions" || change.type === "position")
     if (kept.length === 0) return
-    setNodes((current) => {
-      const next = applyNodeChanges(kept, current)
-      if (kept.some((change) => change.type === "position")) return applyFrameBoundsToNodes(next)
-      return next
-    })
+    setNodes((current) => applyNodeChanges(kept, current))
   }, [])
 
   const onNodeDragStop = useCallback(
     (_event: MouseEvent | TouchEvent, _node: Node, dragged: Node[]) => {
+      if (readOnly && !positionDragOnly) return
       const updates: PositionOverrides = {}
-      for (const node of dragged) {
-        if (node.type === "ecp-frame") continue
-        updates[node.id] = { x: node.position.x, y: node.position.y }
-      }
+      for (const node of dragged) updates[node.id] = { x: node.position.x, y: node.position.y }
       if (Object.keys(updates).length > 0) onPositionDragStop(updates)
     },
-    [onPositionDragStop],
+    [onPositionDragStop, positionDragOnly, readOnly],
   )
 
   const closeMenu = useCallback(() => setMenu(undefined), [])
-
-  const frameActions = useMemo<FrameActionsContextValue>(
-    () => ({
-      selectedStructureId,
-      onHeaderClick: (structureId) => {
-        onSelectEdge(undefined)
-        onSelectSteps([])
-        onSelect(structureId)
-      },
-      onOpenMenu: (structureId, clientX, clientY) => {
-        setMenu({ kind: "container", structureId, clientX, clientY })
-      },
-    }),
-    [onSelect, onSelectEdge, onSelectSteps, selectedStructureId],
-  )
-
-  const openContainerMenu = useCallback(
-    (structureId: string, clientX: number, clientY: number) => {
-      openCanvasContextMenu({ kind: "frame", structureId }, { preventDefault: () => {} })
-      setMenu({ kind: "container", structureId, clientX, clientY })
-    },
-    [],
-  )
 
   const edgeMenu = useMemo<EdgeMenuContextValue>(
     () => ({
       hoveredEdgeId,
       selectedEdgeId: selectedEdge?.edgeId,
-      selectedLevel: selectedEdge?.level,
-      openMenu: (edgeId, level, clientX, clientY) => {
-        setMenu({ kind: "edge", edgeId, level, clientX, clientY })
+      openMenu: (edgeId, clientX, clientY) => {
+        setMenu({ kind: "edge", edgeId, clientX, clientY })
       },
     }),
-    [hoveredEdgeId, selectedEdge?.edgeId, selectedEdge?.level],
+    [hoveredEdgeId, selectedEdge?.edgeId],
   )
+
+  const derivedFlow = useMemo(() => flowEdges(manifest), [manifest])
 
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!connection.source || !connection.target) return
+      const flowTarget = connectFlowTarget(connection)
+      if (flowTarget) {
+        void applyEdit((current) => connectFlow(current, flowTarget))
+        return
+      }
       const target = connectInputTarget(connection)
       if (!target) return
       void applyEdit((current) => connectInputAndAttach(current, target))
@@ -608,18 +526,12 @@ function GraphCanvasBody({
       if (readOnly) return false
       const c = connection as Connection
       if (!c.source || !c.target) return false
+      if (isFlowHandle(c.sourceHandle) || isFlowHandle(c.targetHandle)) {
+        return isValidFlowConnection(manifest, c)
+      }
       return isValidDataConnection(manifest, document, c)
     },
     [document, manifest, readOnly],
-  )
-
-  const deleteLevelForEdge = useCallback(
-    (edgeId: string): number => {
-      const edge = document.edges.find((entry) => entry.id === edgeId)
-      if (!edge || edge.data.kind !== "route") return 0
-      return routeDeleteTarget((edge.data as ReactFlowRouteEdgeData).levels) ?? 0
-    },
-    [document.edges],
   )
 
   const onConnectEnd = useCallback(
@@ -629,6 +541,19 @@ function GraphCanvasBody({
       const fromHandle = state.fromHandle
       const fromNode = state.fromNode
       if (!fromHandle || !fromNode) return
+      if (isFlowHandle(fromHandle.id)) {
+        if (state.toNode != null && state.isValid === false) {
+          const reason =
+            flowConnectionRefusal(manifest, {
+              source: fromNode.id,
+              target: state.toNode.id,
+              sourceHandle: fromHandle.id ?? "",
+              targetHandle: state.toHandle?.id ?? FLOW_DO_HANDLE,
+            }) ?? FLOW_EDIT_HANDLE
+          void applyEdit(() => ({ ok: false, reason }))
+        }
+        return
+      }
       if (!isDataHandle(fromHandle.id)) return
 
       if (state.toNode != null && state.isValid === false) {
@@ -667,9 +592,7 @@ function GraphCanvasBody({
   const canvasEdit = useMemo(() => ({ manifest, document }), [document, manifest])
 
   return (
-    <FrameActionsContext.Provider value={frameActions}>
     <EdgeMenuContext.Provider value={edgeMenu}>
-    <RouteEdgeSelectionContext.Provider value={routeSelection}>
     <FlowProjectionRefContext.Provider value={screenToFlowRef}>
     <CanvasEditContext.Provider value={canvasEdit}>
     <ReactFlow
@@ -700,32 +623,44 @@ function GraphCanvasBody({
           return
         }
         onSelectSteps([])
-        if (node.type === "ecp-loop") onSelect(node.id)
-        else if (node.type === "ecp-io") onSelect(node.id)
+        if (node.type === "ecp-loop" || node.type === "ecp-if" || node.type === "ecp-parallel" || node.type === "ecp-io") {
+          onSelect(node.id)
+        }
       }}
       onNodeContextMenu={(event, node) => {
-        if (node.type === "ecp-step") {
-          if (openCanvasContextMenu({ kind: "step", stepId: node.id }, event) === "node") {
-            setMenu({ kind: "node", stepId: node.id, clientX: event.clientX, clientY: event.clientY })
-          }
+        if (node.type === "ecp-io") {
+          openCanvasContextMenu({ kind: "io" }, event)
           return
         }
-        if (node.type === "ecp-loop") {
-          if (openCanvasContextMenu({ kind: "loop", structureId: node.id }, event) === "container") {
-            setMenu({ kind: "container", structureId: node.id, clientX: event.clientX, clientY: event.clientY })
-          }
-          return
+        if (openCanvasContextMenu({ kind: "node", nodeId: node.id }, event) === "node") {
+          setMenu({ kind: "node", nodeId: node.id, clientX: event.clientX, clientY: event.clientY })
         }
-        if (node.type === "ecp-io") openCanvasContextMenu({ kind: "io" }, event)
       }}
-      onEdgeMouseEnter={(_, edge) => setHoveredEdgeId(edge.id)}
+      onEdgeMouseEnter={(_, edge) => {
+        if (edge.type === "ecp-data" || edge.type === "ecp-flow") setHoveredEdgeId(edge.id)
+      }}
       onEdgeMouseLeave={() => setHoveredEdgeId(undefined)}
       onEdgeContextMenu={(event, edge) => {
+        if (edge.type !== "ecp-data" && edge.type !== "ecp-flow") return
         if (openCanvasContextMenu({ kind: "edge" }, event) === "edge") {
+          if (
+            edge.type === "ecp-flow" &&
+            !readOnly &&
+            onOpenCapabilityMenu
+          ) {
+            const flowEdgeRecord = derivedFlow.find((entry) => entry.id === edge.id)
+            if (flowEdgeRecord) {
+              onOpenCapabilityMenu(
+                event.clientX,
+                event.clientY,
+                placementForFlowEdge(manifest, flowEdgeRecord),
+              )
+              return
+            }
+          }
           setMenu({
             kind: "edge",
             edgeId: edge.id,
-            level: deleteLevelForEdge(edge.id),
             clientX: event.clientX,
             clientY: event.clientY,
           })
@@ -734,24 +669,23 @@ function GraphCanvasBody({
       onConnect={onConnect}
       onConnectEnd={onConnectEnd}
       isValidConnection={isValidConnection}
+      connectionLineComponent={EcpConnectionLine}
       onPaneContextMenu={(event) => {
         openCanvasContextMenu({ kind: "pane" }, event)
         const project = screenToFlowRef.current
-        if (!project) return
+        if (!project || readOnly || !onOpenCapabilityMenu) return
         const flow = project({ x: event.clientX, y: event.clientY })
-        const frame = frameAtFlowPoint(document, flow)
-        if (frame) {
-          const structureId = (frame.data as ReactFlowFrameData).structureId
-          openContainerMenu(structureId, event.clientX, event.clientY)
-          return
-        }
-        if (readOnly || !onOpenCapabilityMenu) return
-        onOpenCapabilityMenu(event.clientX, event.clientY, topLevelPlacement(manifest, selectedId), undefined, undefined, flow)
+        const hitFlow = flowEdgeAtPointInDocument(document, derivedFlow, flow)
+        const placement = hitFlow
+          ? placementForFlowEdge(manifest, hitFlow)
+          : topLevelPlacement(manifest, selectedId)
+        onOpenCapabilityMenu(event.clientX, event.clientY, placement, undefined, undefined, flow)
       }}
       onEdgeClick={(_, edge) => {
+        if (edge.type !== "ecp-data" && edge.type !== "ecp-flow") return
         onSelect(undefined)
         onSelectSteps([])
-        onSelectEdge({ edgeId: edge.id, level: deleteLevelForEdge(edge.id) })
+        onSelectEdge({ edgeId: edge.id })
       }}
       onPaneClick={() => {
         onSelect(undefined)
@@ -764,6 +698,7 @@ function GraphCanvasBody({
       nodesDraggable
       nodesConnectable={!readOnly}
       elementsSelectable
+      edgesFocusable
       minZoom={0.1}
       proOptions={{ hideAttribution: true }}
       colorMode="dark"
@@ -806,15 +741,13 @@ function GraphCanvasBody({
         onClose={closeMenu}
         onConfigure={() => {
           if (menu.kind === "node") {
-            onSelectSteps([])
-            onSelect(menu.stepId)
-          } else if (menu.kind === "edge") {
+            onSelectEdge(undefined)
+            onSelectSteps(findStepNode(document, menu.nodeId) ? [menu.nodeId] : [])
+            onSelect(menu.nodeId)
+          } else {
             onSelect(undefined)
             onSelectSteps([])
-            onSelectEdge({ edgeId: menu.edgeId, level: menu.level })
-          } else {
-            onSelectSteps([])
-            onSelect(menu.structureId)
+            onSelectEdge({ edgeId: menu.edgeId })
           }
           closeMenu()
         }}
@@ -822,32 +755,30 @@ function GraphCanvasBody({
           if (menu.kind !== "edge") return
           const edge = document.edges.find((entry) => entry.id === menu.edgeId)
           if (!edge) return
-          void applyEdit((current) => deleteConnector(current, edge, menu.level)).then((ok) => {
+          void applyEdit((current) => deleteConnector(current, edge)).then((ok) => {
             if (ok) closeMenu()
           })
         }}
         onWrap={(kind) => {
           if (menu.kind !== "node") return
-          const ids = wrapSelectionIds(selectedStepIds, menu.stepId)
+          const ids = wrapSelectionIds(selectedStepIds, menu.nodeId)
           void applyEdit((current) => wrapSteps(current, ids, kind)).then((ok) => {
             if (ok) closeMenu()
           })
         }}
-        onDeleteStep={() => {
+        onDelete={() => {
           if (menu.kind !== "node") return
-          void applyEdit((current) => deleteStep(current, menu.stepId)).then((ok) => {
+          const nodeId = menu.nodeId
+          void applyEdit((current) =>
+            isStructureHeaderSelection(current, nodeId) ? unwrapStructure(current, nodeId) : deleteStep(current, nodeId),
+          ).then((ok) => {
             if (ok) closeMenu()
           })
         }}
-        onUnwrap={() => {
-          if (menu.kind !== "container") return
-          void applyEdit((current) => unwrapStructure(current, menu.structureId)).then((ok) => {
-            if (ok) closeMenu()
-          })
-        }}
-        onRemoveStructure={() => {
-          if (menu.kind !== "container") return
-          void applyEdit((current) => removeStructure(current, menu.structureId)).then((ok) => {
+        onDeleteWithNodes={() => {
+          if (menu.kind !== "node") return
+          const nodeId = menu.nodeId
+          void applyEdit((current) => removeStructure(current, nodeId)).then((ok) => {
             if (ok) closeMenu()
           })
         }}
@@ -859,10 +790,13 @@ function GraphCanvasBody({
               }
             : undefined
         }
+        onAppendEmptyPath={(parallelId) => {
+          void applyEdit((current) => appendEmptyParallelPath(current, parallelId)).then((ok) => {
+            if (ok) closeMenu()
+          })
+        }}
       />
     ) : null}
-    </RouteEdgeSelectionContext.Provider>
     </EdgeMenuContext.Provider>
-    </FrameActionsContext.Provider>
   )
 }

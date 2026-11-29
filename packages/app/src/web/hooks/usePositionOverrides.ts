@@ -48,18 +48,17 @@ function overridesEqual(a: PositionOverrides, b: PositionOverrides): boolean {
  */
 export function usePositionOverrides(
   source: ExecutionSource,
-  nonFrameIds: readonly string[],
-  frameIds: readonly string[],
+  nodeIds: readonly string[],
 ) {
   const storageKey = positionStorageKey(
     source.kind === "path" ? { kind: "path", path: source.path } : { kind: "id", id: source.id },
   )
   const [overrides, setOverrides] = useState<PositionOverrides>(() => readStorage(storageKey))
-  const prevIdsRef = useRef<ReadonlySet<string>>(new Set(nonFrameIds))
+  const prevIdsRef = useRef<ReadonlySet<string>>(new Set(nodeIds))
 
   useEffect(() => {
     setOverrides(readStorage(storageKey))
-    prevIdsRef.current = new Set(nonFrameIds)
+    prevIdsRef.current = new Set(nodeIds)
   }, [storageKey])
 
   const commit = useCallback(
@@ -79,16 +78,15 @@ export function usePositionOverrides(
   }, [storageKey])
 
   useEffect(() => {
-    const nextIds = new Set(nonFrameIds)
-    const frameIdSet = new Set(frameIds)
+    const nextIds = new Set(nodeIds)
     setOverrides((current) => {
-      const pruned = prunePositionOverrides(current, prevIdsRef.current, nextIds, frameIdSet)
+      const pruned = prunePositionOverrides(current, prevIdsRef.current, nextIds)
       prevIdsRef.current = nextIds
       if (overridesEqual(current, pruned)) return current
       writeStorage(storageKey, pruned)
       return pruned
     })
-  }, [frameIds, nonFrameIds, storageKey])
+  }, [nodeIds, storageKey])
 
   return { overrides, commit, clear }
 }
