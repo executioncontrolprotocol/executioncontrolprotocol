@@ -5,16 +5,15 @@
 "@executioncontrolprotocol/app": minor
 ---
 
-Tunnels graph model (manifest v2 revised in place; no migration).
+Graph model with flow ports (manifest v2 revised in place; no migration).
 
-**Manifest and engine:** `if`, `loop` (`for` | `forEach`), and `parallel` control nodes; branches are
-`$ref` (or `$ref` lists for merge ports after `if`). Values leaving a loop are arrays (`T[]`) keyed by
-body `as` names. Retired: `while`, stored loop `end`, `into`, `maxRounds`, `loop.repeat`,
-`loop.exhausted`, `branch` nodes, step `expr`, and old parallel `branches` / loop gather shapes.
-
-**App:** grey rail and coloured tunnels (SVG overlay); one end marker per `if` side, `parallel` path,
-and loop (drawn, not stored; drag to change scope); `ecp-tunnel` membership frames are invisible;
-one Core-group control node with a Kind option (`if` · for each · for · parallel); multi-cardinal
-inputs on `if` / `parallel` / transforms; merge ports via `$ref` lists; branches routed through
-tunnels on lanes; tree layout left-to-right. A control node may be saved with an empty `then`, path
-or loop body (validation reports it and `execute` refuses it until nodes are added).
+- Manifest and engine: control nodes are `if` (`accepts`, `input`, `expression` or `script`, `then`, `else`),
+  `loop` (`for` with `count`, `forEach` with `items`) and `parallel` (`paths`). Every value a loop body writes
+  leaves the loop as an array. A `$ref` list is a merge port that takes the value from whichever `if` side ran
+  (`ECP_REF_AMBIGUOUS` when both could be present). `if` and `parallel` no longer pass values through: `if.as` and
+  `parallel` `as` / `accepts` / `input` are rejected at the schema. Removed: `branch` nodes, step `expr`, `while`,
+  the stored loop `end`, `into`, `maxRounds`.
+- App: every node shows its title, capability and definition, a FLOW section (`do` in; `then`, `else`, `each`,
+  `path N` out) and a DATA section. Order is drawn as flow lines derived from the manifest tree; `if` sides and
+  `parallel` paths rejoin at one `do`. Drawing a flow line moves nodes, deleting one detaches them, and
+  right-clicking a line inserts a node there. This replaces the earlier containers and the "no flow ports" canvas.

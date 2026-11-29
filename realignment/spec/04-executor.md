@@ -181,8 +181,7 @@ writing parent arrays until the loop would have finished normally.
   reload the manifest **by hash** (the run record stores the manifest copy), load `state.json`,
   skip every node recorded as completed or skipped, and re-run the node that was in progress
   from scratch (its staged writes were never committed). Loop round counters and `if` side
-  choices (`cursor.choices`) are restored from the run record. Scoped `as` values from an
-  interrupted `if` remain in saved state until the side completes. The same run id continues; event
+  choices (`cursor.choices`) are restored from the run record. The same run id continues; event
   `run.resume`.
 - `forEach` mode: the outermost `forEach` loop records each finished item's result in
   `runs/<id>/loop-items/<nodeId>.json` (05). On resume, recorded items are skipped and their results

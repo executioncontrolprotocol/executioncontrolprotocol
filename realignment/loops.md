@@ -1,6 +1,6 @@
 # Loops and the marker rule
 
-**Superseded:** loop shape, tunnels, drivers, and what leaves a loop are defined in
+**Superseded:** loop shape, drivers, flow and what leaves a loop are defined in
 [`graph-model.md`](graph-model.md) and [`spec/02-execution-manifest.md`](spec/02-execution-manifest.md) /
 [`spec/04-executor.md`](spec/04-executor.md). This file keeps the marker rule (R1, R2) for historical
 context only.

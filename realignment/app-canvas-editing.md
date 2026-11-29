@@ -10,8 +10,9 @@ have yet. This plan brings those features back on the v2 manifest and the host A
 
 **Superseded in part:** [`graph-model.md`](graph-model.md) replaces the route-connector model this plan
 was written for. D2, D3, D3a and [Deleting connections](#deleting-connections) (except `detached` and
-draft rules) follow `graph-model.md` and `spec/11-app.md`: nodes and data branches, tunnels visual
-only, one control node with Kind, a grey rail, coloured tunnels and end markers. The other decisions stand.
+draft rules) follow `graph-model.md` and `spec/11-app.md`: nodes with FLOW and DATA ports, flow lines derived
+from the tree, data branches, one control node with Kind. Mentions of tunnels, the rail and end markers below are
+historical. The other decisions stand.
 
 **Scope change:** spec 11 says the App is "view and run; expression editing on graph edges is in
 scope", and `REALIGNMENT-PLAN.md` § Later lists "App editing: canvas edits written through `commit`

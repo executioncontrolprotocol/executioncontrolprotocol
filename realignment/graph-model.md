@@ -68,8 +68,10 @@ the join, and a loop body's lines are indigo. Branches are thin (1.6 px) cyan.
 
 - **Chains.** A node's `then` → the next node's `do` is the manifest's list order. One `then` feeds at most one `do`.
 - **Sides rejoin.** The last node of every `if` side (or `parallel` path) flows into the **same** `do`: the join,
-  the node after the `if` in the manifest. The join shows `do (join)`. If the `if` is the last node of its list, no
-  side has a successor and every side ends there.
+  the node after the `if` in the manifest. The join shows `do (join)`. If the `if` is the last node of its list,
+  the join is found by walking up: the node after the enclosing `if` / `parallel` (so nested sides never dead-end
+  while the outer side continues), or `Outputs` for the top-level list. The walk stops at a loop body and at a
+  detached root, where the sides end.
 - **Empty side.** An `if` without an `else` side wires `else` straight to the join ("else → do Ship" = skip). An
   empty `then` is the same with `then` (allowed and saveable; validation keeps flagging an empty `then` list as today).
 - **Refused:** one side rejoining while another dead-ends (the engine has no early exit); sides of one `if`
@@ -163,14 +165,17 @@ path, or a loop's `item` / `index` from outside the body.
 ## App: editing
 
 - **Draw a flow line** from a `then` / `else` / `each` / `path N` out to a `do`: moves the target node (and the chain
-  after it, up to the end of its list) to that place in the tree. Drawing into a node's `do` that already has a line
-  replaces it. One edit, one undo. Lines that would break the join rules are refused while dragging.
-- **Delete a flow line:** the target node and the chain after it become detached.
+  after it, up to the end of its list) to that place in the tree; a detached target moves alone. Drawing into a node's
+  `do` that already has a line replaces it. One edit, one undo. Refused while dragging (the connection line turns
+  muted red): `Inputs` or `Outputs` as the target (their lines always follow the first / last step), the node
+  itself, a cycle, drawing from a detached node, emptying the main flow, and anything that breaks the join rules.
+- **Delete a flow line** (select it and press Delete, or Detach in its panel): the target node and the chain after it
+  become detached entries, one per node. Deleting a line into a join detaches the join node and what follows it.
 - **Auto-flow from data:** connecting a branch into a node whose `do` has no line also places it right after the
   branch's source (Inputs: first node; a loop's `item` / `index`: start of the body via `each`). One edit, one undo.
 - **Draw a branch:** as today (types must fit, reader after writer). Merge ports: dropping a second branch on an
   occupied input appends to the `$ref` list when the sources are on different sides of the same `if`.
-- **Add node** (menu or drop on a flow line) inserts it into the chain at that point.
+- **Add node on a flow line:** right-click the line to open the add-node menu; the new node is inserted at that point.
 - **One control node** with a **Kind** option (if · for each · for · parallel) in the Core group, panel as today
   (minus `as` and the `if` / `parallel` pass-through outputs). Kind switch: `if` ↔ `parallel` maps `then` / `else` ↔
   `path 1` / `path 2`; to a loop, the sides or paths become the body in order; from a loop, the body becomes `then` /
@@ -179,7 +184,8 @@ path, or a loop's `item` / `index` from outside the body.
   parent chain in order) or "with its nodes".
 - **Layout:** left to right along flow; `if` sides and `parallel` paths stacked above / below the line between the
   control node and its join (as in the if / else mockup); a loop body laid out to the right of the loop node between
-  it and the node its `then` feeds.
+  it and the node its `then` feeds. The loop's `then` line is routed below the body (down, across, up) so it never
+  reads as feeding a node inside the loop.
 
 ## Changes from `draft/graph-model-tunnels`
 
@@ -237,10 +243,20 @@ Kind; Core group; `detached`; the tree executor; the run record and events.
 9. **The `T[]` cue** is the type on the reading port (`labels: Label[]`), not a label on the branch.
 10. **Core group:** found by manifest (`contract: "step"`, `code: "script"`), not by a hard-coded capability id.
 
-## Open for the implementation plan
+## Resolutions (2026-11-28, from the flow-ports implementation)
 
-- Whether a detached *chain* (several detached nodes linked by flow lines) is stored (e.g. a `detached` entry
-  holding a list) or refused (each detached node stands alone). Recommend one.
-- Exact layout algorithm for joins and nested sides (reuse or replace `tree-layout.ts`).
-- How the removed `if` / `parallel` `as` and `parallel` `accepts` / `input` are rejected (schema vs L2) and migrated in
-  examples and fixtures.
+1. **Join walk-up and Outputs.** See "Flow": sides of an `if` (or paths of a `parallel`) that is last in its list
+   join the node after the enclosing structure, or `Outputs` at the top level; the walk stops at a loop body and at
+   a detached root.
+2. **Detached chains are not stored.** `detached` stays a list of independent nodes. Deleting a flow line appends
+   each node of the suffix as its own entry; drawing between two detached nodes is refused; a detached node is
+   reconnected by drawing from a node in the flow to its `do`.
+3. **Removed fields fail at the schema.** `if.as` and `parallel` `as` / `accepts` / `input` are not in the
+   execution schema: `ECP_MANIFEST_INVALID` at that property, with the suggestion "if and parallel no longer pass
+   values through; read the source output."
+4. **Layout** extends `tree-layout.ts` (no end-marker column); node heights include the FLOW rows; the loop's `then`
+   line takes a detour below the body.
+5. **Node header** shows title, capability id and one definition line only; a step's `as` / mode stays in the panel.
+   Data labels share a row: each side gets at most half, with an ellipsis and the full text as a tooltip.
+6. **Connection line** takes the colour of the port it is drawn from (grey flow, green / red / indigo for
+   `then` / `else` / `each`, cyan data) and is muted red only while the drop is invalid.
