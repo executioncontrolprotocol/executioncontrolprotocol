@@ -1,28 +1,76 @@
-import dagre from "@dagrejs/dagre"
-import type {
-  ReactFlowDocument,
-  ReactFlowEncodeOptions,
-  ReactFlowLoopItemsData,
-  ReactFlowIoData,
-  ReactFlowNode,
-  ReactFlowStepData,
-} from "./types.js"
+import { nodeBodyMetrics } from "./node-body-metrics.js"
+import type { ReactFlowNode } from "./types.js"
 
-const DEFAULT_NODE_WIDTH = 260
-const DEFAULT_NODE_HEIGHT = 160
-const PORT_ROW_ESTIMATE = 18
-const HEADER_ESTIMATE = 72
+/** Default React Flow node width (pixels) used by the layout. @category App */
+export const DEFAULT_NODE_WIDTH = 260
+/** Default node height (pixels) when a node has none. @category App */
+export const DEFAULT_NODE_HEIGHT = 160
 
-/** Padding around parallel line frames (pixels). */
+/** Padding around parallel path frames (pixels). */
 export const FRAME_PADDING = { x: 20, y: 16, label: 28 }
 
-function estimateNodeHeight(node: ReactFlowNode, fallback: number): number {
-  const data = node.data as ReactFlowStepData | ReactFlowIoData | ReactFlowLoopItemsData
-  const rows =
-    node.type === "ecp-step" || node.type === "ecp-loop"
-      ? Math.max(data.inputs.length, 1) + Math.max(data.outputs.length, 1)
-      : Math.max(data.inputs.length + data.outputs.length, 1)
-  return Math.max(fallback, HEADER_ESTIMATE + rows * PORT_ROW_ESTIMATE)
+/**
+ * Node shape accepted by bounds helpers (encoder and live canvas).
+ * @category App
+ */
+export interface BoundsNode {
+  /** React Flow node id. */
+  id: string
+  /** Current top-left in flow coordinates. */
+  position: { x: number; y: number }
+  /** Optional width from layout. */
+  style?: { width?: unknown; height?: unknown }
+  /** Node kind for height estimate. */
+  type?: string
+  /** Node payload (ports used for height estimate when present). */
+  data?: unknown
+}
+
+/**
+ * Axis-aligned rectangle in flow coordinates.
+ * @category App
+ */
+export interface FrameRect {
+  /** Left. */
+  x: number
+  /** Top. */
+  y: number
+  /** Width. */
+  width: number
+  /** Height. */
+  height: number
+}
+
+/**
+ * Frame membership used to compute bounds after layout or drag.
+ * @category App
+ */
+export interface FrameMembership {
+  /** Frame node id. */
+  frameId: string
+  /** Body node ids, including loop heads. */
+  memberNodeIds: readonly string[]
+  /** Nested frame ids. */
+  childFrameIds: readonly string[]
+  /** Nesting depth. */
+  depth: number
+}
+
+/**
+ * Union of two axis-aligned rectangles.
+ * @category App
+ */
+export function unionRect(a: FrameRect, b: FrameRect): FrameRect {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  const x2 = Math.max(a.x + a.width, b.x + b.width)
+  const y2 = Math.max(a.y + a.height, b.y + b.height)
+  return { x, y, width: x2 - x, height: y2 - y }
+}
+
+function estimateNodeHeight(node: BoundsNode, fallback: number): number {
+  if (node.type === undefined || node.data === undefined) return fallback
+  return Math.max(fallback, nodeBodyMetrics({ type: node.type as ReactFlowNode["type"], data: node.data as ReactFlowNode["data"] }).height)
 }
 
 /**
@@ -30,11 +78,11 @@ function estimateNodeHeight(node: ReactFlowNode, fallback: number): number {
  * @category App
  */
 export function boundsAroundNodeIds(
-  nodes: ReactFlowNode[],
+  nodes: readonly BoundsNode[],
   nodeIds: readonly string[],
   nodeWidth: number,
   defaultNodeHeight: number,
-): { x: number; y: number; width: number; height: number } | undefined {
+): FrameRect | undefined {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   let minX = Infinity
   let minY = Infinity
@@ -45,7 +93,8 @@ export function boundsAroundNodeIds(
     const node = byId.get(id)
     if (!node) continue
     any = true
-    const width = node.style?.width ?? nodeWidth
+    const rawWidth = node.style?.width
+    const width = typeof rawWidth === "number" && Number.isFinite(rawWidth) ? rawWidth : nodeWidth
     const height = estimateNodeHeight(node, defaultNodeHeight)
     minX = Math.min(minX, node.position.x)
     minY = Math.min(minY, node.position.y)
@@ -57,45 +106,36 @@ export function boundsAroundNodeIds(
 }
 
 /**
- * Assign dagre layout positions to nodes, returning a new document.
- * Loop-back route edges are drawn but excluded from rank constraints.
+ * Compute frame rectangles from member nodes and nested frames (deepest first).
  * @category App
  */
-export function layoutReactFlowDocument(
-  doc: ReactFlowDocument,
-  options?: ReactFlowEncodeOptions,
-): ReactFlowDocument {
-  const direction = options?.direction ?? "LR"
+export function frameBounds(
+  nodes: readonly BoundsNode[],
+  frames: readonly FrameMembership[],
+  options?: { nodeWidth?: number; nodeHeight?: number; headerless?: boolean },
+): Map<string, FrameRect> {
   const nodeWidth = options?.nodeWidth ?? DEFAULT_NODE_WIDTH
   const nodeHeight = options?.nodeHeight ?? DEFAULT_NODE_HEIGHT
+  const rects = new Map<string, FrameRect>()
+  const byDepth = [...frames].sort((a, b) => b.depth - a.depth)
 
-  const graph = new dagre.graphlib.Graph()
-  graph.setDefaultEdgeLabel(() => ({}))
-  graph.setGraph({ rankdir: direction, nodesep: 56, ranksep: 96, marginx: 24, marginy: 24 })
-
-  const ids = new Set(doc.nodes.map((node) => node.id))
-  const heights = new Map(doc.nodes.map((node) => [node.id, estimateNodeHeight(node, nodeHeight)]))
-
-  for (const node of doc.nodes) {
-    graph.setNode(node.id, { width: nodeWidth, height: heights.get(node.id) ?? nodeHeight })
-  }
-  for (const edge of doc.edges) {
-    if (!ids.has(edge.source) || !ids.has(edge.target)) continue
-    if (edge.data.kind === "route" && edge.data.loopBack) continue
-    graph.setEdge(edge.source, edge.target)
-  }
-
-  dagre.layout(graph)
-
-  const nodes = doc.nodes.map((node): ReactFlowNode => {
-    const laid = graph.node(node.id) as { x: number; y: number } | undefined
-    if (!laid) return { ...node, position: { ...node.position } }
-    const height = heights.get(node.id) ?? nodeHeight
-    return {
-      ...node,
-      position: { x: laid.x - nodeWidth / 2, y: laid.y - height / 2 },
-      style: { ...node.style, width: nodeWidth },
+  for (const spec of byDepth) {
+    let inner = boundsAroundNodeIds(nodes, spec.memberNodeIds, nodeWidth, nodeHeight)
+    for (const childId of spec.childFrameIds) {
+      const child = rects.get(childId)
+      if (!child) continue
+      inner = inner ? unionRect(inner, child) : child
     }
-  })
-  return { nodes, edges: doc.edges.map((edge) => ({ ...edge })) }
+    if (!inner) continue
+    const pad = FRAME_PADDING
+    const labelGap = options?.headerless ? 0 : pad.label
+    rects.set(spec.frameId, {
+      x: inner.x - pad.x,
+      y: inner.y - pad.y - labelGap,
+      width: inner.width + pad.x * 2,
+      height: inner.height + pad.y * 2 + labelGap,
+    })
+  }
+  return rects
 }
+

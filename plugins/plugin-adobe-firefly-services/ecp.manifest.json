@@ -822,19 +822,19 @@
     }
   ],
   "entry": "./dist/index.js",
-  "hash": "85bdf3c28c6e6944faf1969e983076ee62a9a08af477abc27296e9491064ec57",
+  "hash": "08c9b08e33bc745c56b57ea5c02ef88a2b799f361b8d9f764d63f15d948585f3",
   "plugin": {
     "description": "One capability per Firefly Services API operation, generated from Adobe's OpenAPI specs: Firefly image generation, expand, fill, composites, upscaling and video, and Photoshop document edits, actions, UXP scripts, artboards and layer manifests. The config object holds OAuth server-to-server credentials (client id and secret as secret references). Async jobs are polled inside the step, which returns the job result. Request fields are top-level parameters; an optional body carries the rest of the JSON document. Files move by URL: pass presigned storage URLs as sources and output destinations.",
     "id": "@executioncontrolprotocol/adobe-firefly-services",
     "package": "@executioncontrolprotocol/adobe-firefly-services",
     "summary": "Adobe Firefly Services: Firefly image and video generation and Photoshop document edits.",
-    "version": "0.60.0"
+    "version": "0.61.0"
   },
   "pluginSchema": {
-    "hash": "76602623a28f227184f62812b1e7129a338f9d9120fa499355ef65cbce8b1ac3",
+    "hash": "0b87a224de0224a9fbd6d421621197b79320996a720624afca1ee049bce68a77",
     "path": "./ecp.schema.json"
   },
   "schema": "@executioncontrolprotocol.plugin-manifest",
-  "sdkVersion": "0.60.0",
+  "sdkVersion": "0.61.0",
   "version": "2.0"
 }

@@ -23,6 +23,9 @@ This skill is for **working inside this repository** on `development` with `fix/
 
 **Build from `realignment/spec/`**; change the spec first if a contract must change.
 
+**Graph model:** `realignment/graph-model.md` (with the mockups in `realignment/mockups/flow-ports-*`) defines nodes,
+flow lines (derived from the manifest tree; list order and nesting are the flow) and data branches (`$ref` only).
+
 ## Progressive disclosure
 
 - `references/package-boundaries.md` — MVP packages and boundaries

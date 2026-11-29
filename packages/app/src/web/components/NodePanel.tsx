@@ -1,27 +1,34 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
-import { AlertTriangle, Box, FileCode2, Save } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { AlertTriangle, Box, FileCode2 } from "lucide-react"
 import type {
   CapabilityEntry,
   ExecutionManifest,
-  LoopNode,
   Node,
   ScriptDescriptor,
   StepNode,
   ValidationIssue,
 } from "@executioncontrolprotocol/protocol"
-import { resolveScriptPath, UnauthorizedError, type AppHostClient } from "../../client/index.js"
+import {
+  resolveScriptPath,
+  UnauthorizedError,
+  type AppHostClient,
+} from "../../client/index.js"
+import { scriptTextFromRetrieve } from "../../client/document-state.js"
 import {
   collectSteps,
+  type AddStepPlacement,
   type ReactFlowIoData,
   type ReactFlowNode,
-  type ReactFlowLoopItemsData,
   type ReactFlowPort,
   type ReactFlowStepData,
   type RunGraphLoop,
   type RunGraphLoopItems,
   type RunGraphStep,
+  type StructureEditResult,
 } from "../../graph/index.js"
 import type { ExecutionSource } from "../hooks/useExecutionDocument.js"
+import type { EditorApplyRequest } from "../hooks/useExecutionEditor.js"
+import { ControlNodePanel } from "./ControlNodePanel.js"
 
 /**
  * Props for {@link NodePanel}.
@@ -32,12 +39,9 @@ export interface NodePanelProps {
   client: AppHostClient
   /** How the execution was opened (path vs id). */
   source: ExecutionSource
-  /** Stored version for id-backed commits. */
-  storedVersion?: number
-  /** Draft manifest while editing; `undefined` when the panel is read-only. */
-  draft?: ExecutionManifest
-  /** Update or clear the workspace draft. */
-  onDraftChange: (manifest: ExecutionManifest | undefined) => void
+  scheduleTextEdit?: (request: EditorApplyRequest) => void
+  flushTextEdit?: () => void
+  fieldEpoch?: number
   /** Open execution manifest (includes unsaved draft). */
   manifest?: ExecutionManifest
   /** Execution file path, when opened by path (resolves relative script paths). */
@@ -52,12 +56,18 @@ export interface NodePanelProps {
   runStep?: RunGraphStep
   /** Run progress when the selected node is a `forEach` loop. */
   runLoopItems?: RunGraphLoopItems
-  /** Run round when the selected node is a `while` / `for` loop. */
+  /** Run round when the selected node is a `for` loop. */
   runLoop?: RunGraphLoop
   /** Changes on every reload, so script text is fetched again. */
   reloadKey: number
   /** Switch the App to its unauthorised screen. */
   onUnauthorized: () => void
+  /** Live run or replay disables structure edits. */
+  readOnly?: boolean
+  /** Persist loop and other manifest edits. */
+  applyManifestEdit?: (edit: (manifest: ExecutionManifest) => StructureEditResult) => Promise<boolean>
+  /** Open the capability picker for a new step (the parallel panel's "Add path"). */
+  onOpenCapabilityMenu?: (clientX: number, clientY: number, placement: AddStepPlacement) => void
 }
 
 function findStep(manifest: ExecutionManifest | undefined, id: string): StepNode | undefined {
@@ -67,31 +77,6 @@ function findStep(manifest: ExecutionManifest | undefined, id: string): StepNode
   return steps.find((step) => step.id === id)
 }
 
-function findLoop(manifest: ExecutionManifest | undefined, id: string): LoopNode | undefined {
-  if (!manifest || !Array.isArray(manifest.steps)) return undefined
-  const walk = (nodes: Node[]): LoopNode | undefined => {
-    for (const node of nodes) {
-      if (node.type === "loop" && node.id === id) return node
-      if (node.type === "parallel") {
-        for (const line of node.branches) {
-          const hit = walk(line)
-          if (hit) return hit
-        }
-      } else if (node.type === "branch") {
-        for (const arm of node.branches) {
-          const hit = walk(arm.steps)
-          if (hit) return hit
-        }
-      } else if (node.type === "loop") {
-        const hit = walk(node.steps)
-        if (hit) return hit
-      }
-    }
-    return undefined
-  }
-  return walk(manifest.steps)
-}
-
 function patchStep(
   manifest: ExecutionManifest,
   stepId: string,
@@ -99,91 +84,19 @@ function patchStep(
 ): ExecutionManifest {
   const walk = (nodes: Node[]): Node[] =>
     nodes.map((node) => {
-      if (node.type === "branch") {
+      if (node.type === "if") {
         return {
           ...node,
-          branches: node.branches.map((arm) => ({ ...arm, steps: walk(arm.steps) })),
+          then: walk(node.then),
+          ...(node.else ? { else: walk(node.else) } : {}),
         }
       }
       if (node.type === "loop") return { ...node, steps: walk(node.steps) }
-      if (node.type === "parallel") return { ...node, branches: node.branches.map((branch) => walk(branch)) }
+      if (node.type === "parallel") return { ...node, paths: node.paths.map((path) => walk(path)) }
       if ((node as StepNode).id === stepId) return patch(node as StepNode)
       return node
     })
   return { ...manifest, steps: walk(manifest.steps) }
-}
-
-function LoopItemsPanel({
-  node,
-  data,
-  manifest,
-  issues,
-  loopRun,
-  loopRound,
-}: {
-  node: ReactFlowNode
-  data: ReactFlowLoopItemsData
-  manifest?: ExecutionManifest
-  issues: ValidationIssue[]
-  loopRun?: RunGraphLoopItems
-  loopRound?: RunGraphLoop
-}) {
-  const source = findLoop(manifest, node.id)
-  const mode = data.mode ?? "while"
-  return (
-    <section data-testid="node-panel" data-node-id={node.id} className="space-y-4">
-      <header className="space-y-1">
-        <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-on-surface">
-          <Box className="h-4 w-4 text-primary" aria-hidden="true" />
-          {data.label}
-        </h3>
-        <p className="text-[12px] text-on-surface-variant">Loop ({mode} mode, read-only in the App).</p>
-      </header>
-      <div className="space-y-1.5">
-        <Row label="Id">{node.id}</Row>
-        <Row label="Mode">{mode}</Row>
-        {data.refPath !== undefined || source?.ref ? (
-          <Row label="Ref">
-            {data.refPath ? `state.${data.refPath}` : (source?.ref ?? "")}
-          </Row>
-        ) : null}
-        {source?.expr ?? data.exprBadge ? (
-          <Row label="Expr">{source?.expr ?? data.exprBadge}</Row>
-        ) : null}
-        {data.as !== undefined ? <Row label="As">{data.as}</Row> : null}
-        {mode === "forEach" ? (
-          <>
-            <Row label="Collect">
-              {data.collectPath ? data.collectPath : (source?.collect ?? "")}
-            </Row>
-            <Row label="Into">{data.into}</Row>
-            <Row label="Concurrency">{data.concurrency}</Row>
-            <Row label="On error">{data.onError}</Row>
-          </>
-        ) : null}
-        {mode === "while" && data.maxRounds !== undefined ? <Row label="Max rounds">{data.maxRounds}</Row> : null}
-        {loopRun ? (
-          <Row label="Progress">
-            {loopRun.done} / {loopRun.count}
-            {loopRun.failed > 0 ? ` (${loopRun.failed} failed)` : ""}
-          </Row>
-        ) : null}
-        {loopRound ? <Row label="Round">{loopRound.round + 1}</Row> : null}
-      </div>
-      {issues.length > 0 ? (
-        <ul className="space-y-2">
-          {issues.map((issue, index) => (
-            <li key={`${issue.code}-${index}`} className="flex gap-2 rounded border border-error/40 p-2 text-[12px]">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-error" aria-hidden="true" />
-              <span>
-                <span className="font-mono text-error">{issue.code}</span> {issue.message}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
-  )
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -206,15 +119,34 @@ function JsonBlock({ title, value, testId }: { title: string; value: unknown; te
   )
 }
 
-function ReadOnlyFileBody({ client, path, reloadKey }: { client: AppHostClient; path: string; reloadKey: number }) {
+function ReadOnlyFileBody({
+  client,
+  source,
+  manifestKey,
+  reloadKey,
+}: {
+  client: AppHostClient
+  source: ExecutionSource
+  manifestKey: string
+  reloadKey: number
+}) {
   const [text, setText] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   useEffect(() => {
     let alive = true
     setError(undefined)
+    const input =
+      source.kind === "path"
+        ? { type: "execution" as const, path: source.path, include: ["scripts"] as Array<"scripts"> }
+        : { type: "execution" as const, id: source.id, include: ["scripts"] as Array<"scripts"> }
     client
-      .getFile(path)
-      .then((body) => alive && setText(body))
+      .retrieve(input)
+      .then((response) => {
+        if (!alive) return
+        const parsed = scriptTextFromRetrieve(response, manifestKey)
+        if (!parsed.ok) setError(parsed.message)
+        else setText(parsed.text)
+      })
       .catch((caught: unknown) => {
         if (!alive || caught instanceof UnauthorizedError) return
         setError(caught instanceof Error ? caught.message : String(caught))
@@ -222,7 +154,7 @@ function ReadOnlyFileBody({ client, path, reloadKey }: { client: AppHostClient; 
     return () => {
       alive = false
     }
-  }, [client, path, reloadKey])
+  }, [client, manifestKey, reloadKey, source])
   if (error) return <p className="text-[11px] text-error">{error}</p>
   return (
     <pre data-testid="node-input-script-file" className="max-h-72 overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface">
@@ -233,46 +165,57 @@ function ReadOnlyFileBody({ client, path, reloadKey }: { client: AppHostClient; 
 
 function ScriptText({
   client,
-  path,
+  source,
+  manifestKey,
   reloadKey,
   editable,
   text,
   onTextChange,
-  onSave,
-  saving,
-  saveError,
+  onBlur,
+  onUnauthorized,
 }: {
   client: AppHostClient
-  path: string
+  source: ExecutionSource
+  manifestKey: string
   reloadKey: number
   editable: boolean
   text: string
   onTextChange: (next: string) => void
-  onSave: () => void
-  saving: boolean
-  saveError?: string
+  onBlur?: () => void
+  onUnauthorized: () => void
 }) {
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
   const [loaded, setLoaded] = useState(false)
+  const onTextChangeRef = useRef(onTextChange)
+  onTextChangeRef.current = onTextChange
   useEffect(() => {
     let alive = true
     setLoadError(undefined)
     setLoaded(false)
+    const input =
+      source.kind === "path"
+        ? { type: "execution" as const, path: source.path, include: ["scripts"] as Array<"scripts"> }
+        : { type: "execution" as const, id: source.id, include: ["scripts"] as Array<"scripts"> }
     client
-      .getFile(path)
-      .then((body) => {
+      .retrieve(input)
+      .then((response) => {
         if (!alive) return
-        setLoaded(true)
-        onTextChange(body)
+        const parsed = scriptTextFromRetrieve(response, manifestKey)
+        if (!parsed.ok) setLoadError(parsed.message)
+        else {
+          setLoaded(true)
+          onTextChangeRef.current(parsed.text)
+        }
       })
       .catch((caught: unknown) => {
-        if (!alive || caught instanceof UnauthorizedError) return
-        setLoadError(caught instanceof Error ? caught.message : String(caught))
+        if (!alive) return
+        if (caught instanceof UnauthorizedError) onUnauthorized()
+        else setLoadError(caught instanceof Error ? caught.message : String(caught))
       })
     return () => {
       alive = false
     }
-  }, [client, path, reloadKey, onTextChange])
+  }, [client, manifestKey, onUnauthorized, reloadKey, source])
   if (loadError) return <p className="text-[11px] text-error">{loadError}</p>
   if (!editable) {
     return (
@@ -288,26 +231,15 @@ function ScriptText({
         className="min-h-[120px] w-full rounded border border-outline-variant bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface"
         value={text}
         onChange={(event) => onTextChange(event.target.value)}
-        disabled={!loaded || saving}
+        onBlur={() => onBlur?.()}
+        disabled={!loaded}
       />
-      {saveError ? <p className="text-[11px] text-error">{saveError}</p> : null}
-      <button
-        type="button"
-        data-testid="node-script-save"
-        className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 font-mono text-[11px] text-on-primary disabled:opacity-50"
-        disabled={!loaded || saving}
-        onClick={onSave}
-      >
-        <Save className="h-3 w-3" aria-hidden="true" />
-        Save script file
-      </button>
     </div>
   )
 }
 
 function bindingSummary(port: ReactFlowPort): string {
   if (port.binding === "ref") return `ref ${port.refPath ?? ""}${port.refOptional ? " (optional)" : ""}`
-  if (port.binding === "expr") return "expr"
   if (port.binding === "script") return port.scriptPath ? `script ${port.scriptPath}` : "script (inline)"
   if (port.binding === "literal") return port.valueTitle ?? port.valuePreview ?? "literal"
   return "not set"
@@ -316,11 +248,13 @@ function bindingSummary(port: ReactFlowPort): string {
 function InputBinding({
   port,
   client,
+  source,
   executionPath,
   reloadKey,
 }: {
   port: ReactFlowPort
   client: AppHostClient
+  source: ExecutionSource
   executionPath?: string
   reloadKey: number
 }) {
@@ -341,11 +275,6 @@ function InputBinding({
         </span>
       </div>
       <p className="break-all font-mono text-[11px] text-on-surface-variant">{bindingSummary(port)}</p>
-      {port.binding === "expr" && port.exprSource ? (
-        <pre className="overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-primary-fixed">
-          {port.exprSource}
-        </pre>
-      ) : null}
       {port.binding === "script" && port.scriptSource ? (
         <pre data-testid="node-input-script" className="max-h-72 overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface">
           {port.scriptSource}
@@ -357,7 +286,12 @@ function InputBinding({
             <FileCode2 className="h-3 w-3" aria-hidden="true" />
             {scriptPath}
           </p>
-          <ReadOnlyFileBody client={client} path={scriptPath} reloadKey={reloadKey} />
+          <ReadOnlyFileBody
+            client={client}
+            source={source}
+            manifestKey={port.scriptPath ?? ""}
+            reloadKey={reloadKey}
+          />
         </div>
       ) : null}
     </li>
@@ -383,38 +317,32 @@ function IoPanel({ node, manifest }: { node: ReactFlowNode; manifest?: Execution
 function TransformCodePanel({
   client,
   source,
-  storedVersion,
-  manifest,
-  draft,
-  onDraftChange,
+  manifest: _manifest,
   step,
   capability,
   reloadKey,
-  executionPath,
+  executionPath: _executionPath,
   onUnauthorized,
+  readOnly = false,
+  scheduleTextEdit,
+  flushTextEdit,
 }: {
   client: AppHostClient
   source: ExecutionSource
-  storedVersion?: number
   manifest: ExecutionManifest
-  draft?: ExecutionManifest
-  onDraftChange: (manifest: ExecutionManifest | undefined) => void
   step: StepNode
   capability?: CapabilityEntry
   reloadKey: number
   executionPath?: string
   onUnauthorized: () => void
+  readOnly?: boolean
+  scheduleTextEdit?: (request: EditorApplyRequest) => void
+  flushTextEdit?: () => void
 }) {
-  const editable = source.kind === "path" || storedVersion !== undefined
-  const effective = draft ?? manifest
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | undefined>(undefined)
+  const editable = !readOnly && scheduleTextEdit !== undefined
   const code = capability?.code
-
   const inlineScript = step.script?.source ?? ""
   const pathScript = step.script?.path
-  const resolvedPath =
-    pathScript && executionPath ? resolveScriptPath(executionPath, pathScript) : pathScript
   const [pathText, setPathText] = useState("")
   const [sourceText, setSourceText] = useState(inlineScript)
   const [expressionText, setExpressionText] = useState(step.expression ?? "")
@@ -422,124 +350,94 @@ function TransformCodePanel({
   useEffect(() => {
     setSourceText(step.script?.source ?? "")
     setExpressionText(step.expression ?? "")
-  }, [step.script?.source, step.expression, step.id])
+  }, [step.id, reloadKey])
 
-  const persistManifest = useCallback(
-    async (next: ExecutionManifest): Promise<boolean> => {
-      onDraftChange(next)
-      try {
-        if (source.kind === "path") {
-          await client.putFile(source.path, `${JSON.stringify(next, null, 2)}\n`)
-        } else if (storedVersion !== undefined) {
-          const response = await client.commit({
-            type: "execution",
-            action: "update",
-            object: next,
-            ifVersion: storedVersion,
-          })
-          if (!response.ok) {
-            setSaveError(response.error.message)
-            return false
-          }
-        } else {
-          setSaveError("Stored version is not loaded.")
-          return false
-        }
-        onDraftChange(undefined)
-        return true
-      } catch (error) {
-        if (error instanceof UnauthorizedError) onUnauthorized()
-        else setSaveError(error instanceof Error ? error.message : String(error))
-        return false
-      }
+  const queueInlineScript = useCallback(
+    (text: string) => {
+      if (!scheduleTextEdit) return
+      const script: ScriptDescriptor = { lang: "js", source: text }
+      scheduleTextEdit({
+        label: "Script",
+        apply: (current) => {
+          const next = patchStep(current, step.id, (node) => ({ ...node, script }))
+          return { ok: true as const, manifest: next }
+        },
+      })
     },
-    [client, onDraftChange, onUnauthorized, source, storedVersion],
+    [scheduleTextEdit, step.id],
   )
 
-  const onSaveInlineScript = useCallback(() => {
-    if (code !== "script" || step.script?.source === undefined) return
-    setSaving(true)
-    setSaveError(undefined)
-    void (async () => {
-      const script: ScriptDescriptor = { lang: "js", source: sourceText }
-      const next = patchStep(effective, step.id, (current) => ({ ...current, script }))
-      await persistManifest(next)
-      setSaving(false)
-    })()
-  }, [code, effective, pathScript, persistManifest, sourceText, step.id])
+  const queuePathScript = useCallback(
+    (text: string) => {
+      if (!scheduleTextEdit || !pathScript) return
+      const body = text.endsWith("\n") ? text : `${text}\n`
+      scheduleTextEdit({
+        label: "Script file",
+        apply: (current) => ({ ok: true as const, manifest: current }),
+        scripts: { [pathScript]: body },
+      })
+    },
+    [pathScript, scheduleTextEdit],
+  )
 
-  const onSavePathScript = useCallback(() => {
-    if (!resolvedPath) return
-    setSaving(true)
-    setSaveError(undefined)
-    void (async () => {
-      try {
-        await client.putFile(resolvedPath, pathText.endsWith("\n") ? pathText : `${pathText}\n`)
-        setSaving(false)
-      } catch (error) {
-        if (error instanceof UnauthorizedError) onUnauthorized()
-        else setSaveError(error instanceof Error ? error.message : String(error))
-        setSaving(false)
-      }
-    })()
-  }, [client, onUnauthorized, pathText, resolvedPath])
-
-  const onSaveExpression = useCallback(() => {
-    if (code !== "expression") return
-    setSaving(true)
-    setSaveError(undefined)
-    void (async () => {
-      const next = patchStep(effective, step.id, (current) => ({ ...current, expression: expressionText }))
-      await persistManifest(next)
-      setSaving(false)
-    })()
-  }, [code, effective, expressionText, persistManifest, step.id])
+  const queueExpression = useCallback(
+    (text: string) => {
+      if (!scheduleTextEdit) return
+      scheduleTextEdit({
+        label: "Transform expression",
+        apply: (current) => ({
+          ok: true as const,
+          manifest: patchStep(current, step.id, (node) => ({ ...node, expression: text })),
+        }),
+      })
+    },
+    [scheduleTextEdit, step.id],
+  )
 
   if (code === "script") {
     const hasInline = step.script?.source !== undefined
-    const hasPath = Boolean(resolvedPath)
+    const hasPath = Boolean(pathScript)
     return (
       <div className="space-y-3">
         <p className="font-mono text-label uppercase text-on-surface-variant">Transform script</p>
         {hasInline ? (
           editable ? (
-            <div className="space-y-2">
-              <textarea
-                data-testid="node-transform-script"
-                className="min-h-[120px] w-full rounded border border-outline-variant bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface"
-                value={sourceText}
-                onChange={(event) => setSourceText(event.target.value)}
-                disabled={saving}
-              />
-              {saveError ? <p className="text-[11px] text-error">{saveError}</p> : null}
-              <button
-                type="button"
-                data-testid="node-transform-script-save"
-                className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 font-mono text-[11px] text-on-primary disabled:opacity-50"
-                disabled={saving || sourceText === inlineScript}
-                onClick={onSaveInlineScript}
-              >
-                <Save className="h-3 w-3" aria-hidden="true" />
-                Save script
-              </button>
-            </div>
+            <textarea
+              data-testid="node-transform-script"
+              className="min-h-[120px] w-full rounded border border-outline-variant bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface"
+              value={sourceText}
+              onChange={(event) => {
+                setSourceText(event.target.value)
+                queueInlineScript(event.target.value)
+              }}
+              onBlur={() => {
+                queueInlineScript(sourceText)
+                flushTextEdit?.()
+              }}
+            />
           ) : (
             <pre className="max-h-72 overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface">
               {inlineScript}
             </pre>
           )
         ) : null}
-        {hasPath ? (
+        {hasPath && pathScript ? (
           <ScriptText
             client={client}
-            path={resolvedPath!}
+            source={source}
+            manifestKey={pathScript}
             reloadKey={reloadKey}
-            editable={editable}
+            editable={source.kind === "path" && editable}
             text={pathText}
-            onTextChange={setPathText}
-            onSave={onSavePathScript}
-            saving={saving}
-            saveError={saveError}
+            onTextChange={(next) => {
+              setPathText(next)
+              queuePathScript(next)
+            }}
+            onBlur={() => {
+              queuePathScript(pathText)
+              flushTextEdit?.()
+            }}
+            onUnauthorized={onUnauthorized}
           />
         ) : null}
         {!hasInline && !hasPath ? (
@@ -554,25 +452,19 @@ function TransformCodePanel({
       <div className="space-y-2">
         <p className="font-mono text-label uppercase text-on-surface-variant">Expression</p>
         {editable ? (
-          <>
-            <textarea
-              data-testid="node-transform-expression"
-              className="min-h-[120px] w-full rounded border border-outline-variant bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface"
-              value={expressionText}
-              onChange={(event) => setExpressionText(event.target.value)}
-              disabled={saving}
-            />
-            <button
-              type="button"
-              data-testid="node-transform-expression-save"
-              className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 font-mono text-[11px] text-on-primary disabled:opacity-50"
-              disabled={saving || expressionText === (step.expression ?? "")}
-              onClick={onSaveExpression}
-            >
-              <Save className="h-3 w-3" aria-hidden="true" />
-              Save expression
-            </button>
-          </>
+          <textarea
+            data-testid="node-transform-expression"
+            className="min-h-[120px] w-full rounded border border-outline-variant bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface"
+            value={expressionText}
+            onChange={(event) => {
+              setExpressionText(event.target.value)
+              queueExpression(event.target.value)
+            }}
+            onBlur={() => {
+              queueExpression(expressionText)
+              flushTextEdit?.()
+            }}
+          />
         ) : (
           <pre className="max-h-72 overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface">
             {step.expression ?? ""}
@@ -586,26 +478,29 @@ function TransformCodePanel({
 }
 
 /**
- * Details of the selected node: capability, bindings (with script text), `expr`, config,
+ * Details of the selected node: capability, bindings (with script text), config,
  * validation issues and the capability's `accepts` / `returns` schemas.
  * @category App
  */
 export function NodePanel({
   client,
   source,
-  storedVersion,
-  draft,
-  onDraftChange,
   manifest,
   executionPath,
   node,
   capability,
   issues,
   runStep,
-  runLoopItems,
-  runLoop,
+  runLoopItems: _runLoopItems,
+  runLoop: _runLoop,
   reloadKey,
   onUnauthorized,
+  readOnly = false,
+  applyManifestEdit,
+  scheduleTextEdit,
+  flushTextEdit,
+  fieldEpoch = 0,
+  onOpenCapabilityMenu,
 }: NodePanelProps) {
   const stepContractSchemas = useMemo(() => {
     if (!node || node.type === "ecp-io" || !manifest) return undefined
@@ -622,15 +517,18 @@ export function NodePanel({
     )
   }
   if (node.type === "ecp-io") return <IoPanel node={node} manifest={manifest} />
-  if (node.type === "ecp-loop") {
+  if (node.type === "ecp-if" || node.type === "ecp-parallel" || node.type === "ecp-loop") {
     return (
-      <LoopItemsPanel
+      <ControlNodePanel
         node={node}
-        data={node.data as ReactFlowLoopItemsData}
-        manifest={manifest}
         issues={issues}
-        loopRun={runLoopItems}
-        loopRound={runLoop}
+        manifest={manifest}
+        readOnly={readOnly}
+        fieldEpoch={fieldEpoch}
+        applyManifestEdit={applyManifestEdit}
+        scheduleTextEdit={scheduleTextEdit}
+        flushTextEdit={flushTextEdit}
+        onOpenCapabilityMenu={onOpenCapabilityMenu}
       />
     )
   }
@@ -655,7 +553,6 @@ export function NodePanel({
             {data.mode ? ` (${data.mode})` : ""}
           </Row>
         ) : null}
-        {step?.expr ? <Row label="Expr">{step.expr}</Row> : null}
         {runStep ? (
           <Row label="Status">
             <span data-testid="node-run-status">{runStep.status}</span>
@@ -670,15 +567,15 @@ export function NodePanel({
         <TransformCodePanel
           client={client}
           source={source}
-          storedVersion={storedVersion}
           manifest={manifest}
-          draft={draft}
-          onDraftChange={onDraftChange}
           step={step}
           capability={capability}
           reloadKey={reloadKey}
           executionPath={executionPath}
           onUnauthorized={onUnauthorized}
+          readOnly={readOnly}
+          scheduleTextEdit={scheduleTextEdit}
+          flushTextEdit={flushTextEdit}
         />
       ) : null}
       {issues.length > 0 ? (
@@ -702,6 +599,7 @@ export function NodePanel({
                 key={port.id}
                 port={port}
                 client={client}
+                source={source}
                 executionPath={executionPath}
                 reloadKey={reloadKey}
               />

@@ -32,6 +32,9 @@ import {
 
 const INPUT_EXPR_SUGGESTION = "Use a transform step. Data edges are $ref only."
 
+/** Suggestion when a retired `if` / `parallel` pass-through property appears on the manifest. */
+const FLOW_PORT_REMOVED_SUGGESTION = "if and parallel no longer pass values through; read the source output."
+
 /**
  * Light-manifest schema fingerprint for {@link HostSchemaSet} `schemaHash`.
  * @category Validation
@@ -315,11 +318,13 @@ function skipsOutputSchemaCheck(schema: Record<string, unknown>): boolean {
 const COMBINATOR_NOISE = new Set(["if", "then", "else", "anyOf", "oneOf", "allOf", "not", "false"])
 
 /**
- * Validate an execution object through L0–L3, and L4 when `input` is set.
- * Uses the base document schema plus per-capability raw accepts with marker filtering.
+ * Validate an execution through L0–L3 and report whether L0/L1 errors block draft commit.
  * @category Validation
  */
-export async function validateExecution(manifest: unknown, options: ValidateOptions): Promise<ValidationResult> {
+export async function validateExecutionLayers(
+  manifest: unknown,
+  options: ValidateOptions,
+): Promise<{ result: ValidationResult; blocksDraft: boolean }> {
   const schemas =
     options.schemaSet ??
     (await HostSchemaSet.create(options.capabilities, {
@@ -329,7 +334,7 @@ export async function validateExecution(manifest: unknown, options: ValidateOpti
   const manifestHash = await sha256Hex(canonicalJson(manifest))
   const loaded = loadObject(manifest)
   if (loaded) {
-    return finish([loaded], manifestHash, schemas.schemaHash)
+    return { result: finish([loaded], manifestHash, schemas.schemaHash), blocksDraft: true }
   }
   const secretEnv = collectSecretEnvIssues(manifest)
   const secretEnvPaths = [...new Set(secretEnv.map((issue) => issue.path))]
@@ -357,6 +362,10 @@ export async function validateExecution(manifest: unknown, options: ValidateOpti
   const unknownUses = checkUnknownUses(manifest, options.capabilities)
   const capabilityInputRaw = isManifest(checked) ? await checkCapabilityInputs(checked, schemas, options.capabilities) : []
   const capabilityInput = capabilityInputRaw.filter((issue) => !atOrUnderSecretEnv(issue.path))
+  // A draft can be stored whenever the document is an execution at all (L0 + the base structure schema). Capability
+  // checks (unknown `uses`, step input vs `accepts`) are reported but don't block it: an unbound required input after
+  // deleting a connection, or a plugin that isn't installed here, must still save (spec 06 draft).
+  const blocksDraft = structural.some((issue) => issue.severity === "error")
   const enriched = isManifest(manifest)
     ? await enrichCapabilities(options.capabilities, schemas)
     : options.capabilities
@@ -368,7 +377,17 @@ export async function validateExecution(manifest: unknown, options: ValidateOpti
       : checkDataFlow(manifest, enriched)
   const inputIssues = options.input ? validateRunInput(manifest, options.input) : []
   const combined = collapseLoopFieldIssues(collapseScriptPositionIssues([...layerErrors, ...flow, ...inputIssues]))
-  return finish(dedupeIssues(combined), manifestHash, schemas.schemaHash)
+  const result = finish(dedupeIssues(combined), manifestHash, schemas.schemaHash)
+  return { result, blocksDraft }
+}
+
+/**
+ * Validate an execution object through L0–L3, and L4 when `input` is set.
+ * Uses the base document schema plus per-capability raw accepts with marker filtering.
+ * @category Validation
+ */
+export async function validateExecution(manifest: unknown, options: ValidateOptions): Promise<ValidationResult> {
+  return (await validateExecutionLayers(manifest, options)).result
 }
 
 /** Deep copy with every `$secret` / `$env` marker object replaced by `null`. */
@@ -563,22 +582,21 @@ function checkUnknownUses(manifest: unknown, capabilities: readonly CapabilityEn
       if (type === "step" && typeof node.uses === "string" && !byId.has(node.uses)) {
         issues.push(unknownCapabilityIssue(node.uses, `${path}/uses`, capabilities, ids))
       }
-      if (type === "branch" && Array.isArray(node.branches)) {
-        for (let arm = 0; arm < node.branches.length; arm += 1) {
-          const branch = node.branches[arm]
-          if (isRecord(branch) && Array.isArray(branch.steps)) visit(branch.steps, `${path}/branches/${arm}/steps`)
-        }
+      if (type === "if") {
+        if (Array.isArray(node.then)) visit(node.then, `${path}/then`)
+        if (Array.isArray(node.else)) visit(node.else, `${path}/else`)
       }
       if (type === "loop" && Array.isArray(node.steps)) visit(node.steps, `${path}/steps`)
-      if (type === "parallel" && Array.isArray(node.branches)) {
-        for (let line = 0; line < node.branches.length; line += 1) {
-          const branch = node.branches[line]
-          if (Array.isArray(branch)) visit(branch, `${path}/branches/${line}`)
+      if (type === "parallel" && Array.isArray(node.paths)) {
+        for (let line = 0; line < node.paths.length; line += 1) {
+          const pathNodes = node.paths[line]
+          if (Array.isArray(pathNodes)) visit(pathNodes, `${path}/paths/${line}`)
         }
       }
     }
   }
   visit(manifest.steps, "/steps")
+  if (Array.isArray(manifest.detached)) visit(manifest.detached, "/detached")
   return issues
 }
 
@@ -659,24 +677,21 @@ async function checkCapabilityInputs(
           issues.push(...assertScriptPositions(input, accepts, inputPath))
         }
       }
-      if (type === "branch" && Array.isArray(node.branches)) {
-        for (let arm = 0; arm < node.branches.length; arm += 1) {
-          const branch = node.branches[arm]
-          if (isRecord(branch) && Array.isArray(branch.steps)) {
-            await visit(branch.steps, `${path}/branches/${arm}/steps`)
-          }
-        }
+      if (type === "if") {
+        if (Array.isArray(node.then)) await visit(node.then, `${path}/then`)
+        if (Array.isArray(node.else)) await visit(node.else, `${path}/else`)
       }
       if (type === "loop" && Array.isArray(node.steps)) await visit(node.steps, `${path}/steps`)
-      if (type === "parallel" && Array.isArray(node.branches)) {
-        for (let line = 0; line < node.branches.length; line += 1) {
-          const branch = node.branches[line]
-          if (Array.isArray(branch)) await visit(branch, `${path}/branches/${line}`)
+      if (type === "parallel" && Array.isArray(node.paths)) {
+        for (let line = 0; line < node.paths.length; line += 1) {
+          const pathNodes = node.paths[line]
+          if (Array.isArray(pathNodes)) await visit(pathNodes, `${path}/paths/${line}`)
         }
       }
     }
   }
   await visit(manifest.steps, "/steps")
+  if (Array.isArray(manifest.detached)) await visit(manifest.detached, "/detached")
   return issues
 }
 
@@ -732,6 +747,21 @@ function mapAjvErrors(errors: AjvError[], manifest: unknown, capabilities: reado
       code = "ECP_INPUT_INVALID"
       message = `Input does not match the capability accepts schema. ${message}`
     }
+    if (error.keyword === "additionalProperties") {
+      const prop = error.params.additionalProperty
+      const parentPath = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "/"
+      const parent = readPointer(manifest, parentPath === "" ? "/" : parentPath)
+      const parentType = isRecord(parent) && typeof parent.type === "string" ? parent.type : undefined
+      const removed =
+        typeof prop === "string" &&
+        ((parentType === "if" && prop === "as") ||
+          (parentType === "parallel" && (prop === "as" || prop === "accepts" || prop === "input")))
+      if (removed) {
+        code = "ECP_MANIFEST_INVALID"
+        message = `\`${prop}\` is not a property of ${parentType}.`
+        suggestions = [FLOW_PORT_REMOVED_SUGGESTION]
+      }
+    }
     return {
       code,
       severity: "error" as const,
@@ -750,6 +780,12 @@ async function checkSemantics(manifest: unknown, options: ValidateOptions): Prom
   const inputNames = new Set(Object.keys(schemaProperties(recordProperty(manifest.execution, "accepts")) ?? {}))
   const configs = new Map((options.configs ?? []).map((config) => [config.id, config]))
   await walkSemantics(manifest.steps, "/steps", { inLoop: false }, issues, seen, inputNames, configs, options)
+  if (Array.isArray(manifest.detached)) {
+    for (let index = 0; index < manifest.detached.length; index += 1) {
+      issues.push(detachedIssue(index, manifest.detached[index]))
+    }
+    await walkSemantics(manifest.detached, "/detached", { inLoop: false }, issues, seen, inputNames, configs, options)
+  }
   return issues
 }
 
@@ -780,10 +816,6 @@ async function walkSemantics(
         seen.set(id, path)
       }
     }
-    if (typeof node.expr === "string") {
-      const failure = checkExpression(node.expr)
-      if (failure) issues.push(syntaxIssue("ECP_EXPR_INVALID", `${path}/expr`, failure, id))
-    }
     await checkScripts(node.input, `${path}/input`, id, options, issues)
     const type = typeof node.type === "string" ? node.type : "step"
     if (type === "step") {
@@ -794,47 +826,77 @@ async function walkSemantics(
         await checkTransformScript(node.script, `${path}/script`, id, options, issues)
       }
     }
-    if (type === "branch" && Array.isArray(node.branches)) checkBranch(node.branches, path, issues)
-    if (type === "branch" && Array.isArray(node.branches)) {
-      for (let arm = 0; arm < node.branches.length; arm += 1) {
-        const branch = node.branches[arm]
-        if (isRecord(branch) && Array.isArray(branch.steps)) {
-          await walkSemantics(branch.steps, `${path}/branches/${arm}/steps`, state, issues, seen, inputNames, configs, options)
-        }
+    if (type === "if") {
+      await checkIfNode(node, path, id, options, issues)
+      if (Array.isArray(node.then)) {
+        await walkSemantics(node.then, `${path}/then`, state, issues, seen, inputNames, configs, options)
+      }
+      if (Array.isArray(node.else)) {
+        await walkSemantics(node.else, `${path}/else`, state, issues, seen, inputNames, configs, options)
       }
     }
     if (type === "loop") {
       checkLoopFields(node, path, id, issues)
-      const loopMode = typeof node.mode === "string" ? node.mode : "while"
-      const childState: SemanticState = loopMode === "forEach" ? state : { inLoop: true }
       if (Array.isArray(node.steps)) {
-        await walkSemantics(node.steps, `${path}/steps`, childState, issues, seen, inputNames, configs, options)
+        await walkSemantics(node.steps, `${path}/steps`, state, issues, seen, inputNames, configs, options)
       }
     }
-    if (type === "parallel" && Array.isArray(node.branches)) {
-      for (let line = 0; line < node.branches.length; line += 1) {
-        const branch = node.branches[line]
-        if (Array.isArray(branch)) {
-          await walkSemantics(branch, `${path}/branches/${line}`, state, issues, seen, inputNames, configs, options)
+    if (type === "parallel") {
+      checkParallelContainer(node, path, id, issues)
+      if (Array.isArray(node.paths)) {
+        for (let line = 0; line < node.paths.length; line += 1) {
+          const pathNodes = node.paths[line]
+          if (Array.isArray(pathNodes)) {
+            await walkSemantics(pathNodes, `${path}/paths/${line}`, state, issues, seen, inputNames, configs, options)
+          }
         }
       }
     }
   }
 }
 
-function checkBranch(arms: unknown[], path: string, issues: ValidationIssue[]): void {
-  arms.forEach((arm, index) => {
-    if (!isRecord(arm)) return
-    if (arm.expr === undefined && index !== arms.length - 1) {
-      issues.push(
-        semantic(
-          "ECP_MANIFEST_INVALID",
-          "A branch arm without expr is the default and must be last.",
-          `${path}/branches/${index}`,
-        ),
-      )
+async function checkIfNode(
+  node: Record<string, unknown>,
+  path: string,
+  id: string | undefined,
+  options: ValidateOptions,
+  issues: ValidationIssue[],
+): Promise<void> {
+  const hasExpression = typeof node.expression === "string" && node.expression.length > 0
+  const hasScript = node.script !== undefined
+  if (hasExpression === hasScript) {
+    issues.push(
+      semantic(
+        "ECP_MANIFEST_INVALID",
+        "if node requires exactly one of expression and script.",
+        hasExpression || hasScript ? path : `${path}/expression`,
+        id,
+      ),
+    )
+  }
+  if (hasExpression) {
+    const failure = checkExpression(String(node.expression))
+    if (failure) issues.push(syntaxIssue("ECP_EXPR_INVALID", `${path}/expression`, failure, id))
+  }
+  if (hasScript) {
+    await checkTransformScript(node.script, `${path}/script`, id, options, issues)
+  }
+  if (Array.isArray(node.then) && node.then.length === 0) {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "`then` has no nodes", `${path}/then`, id))
+  }
+}
+
+function checkParallelContainer(node: Record<string, unknown>, path: string, id: string | undefined, issues: ValidationIssue[]): void {
+  if (Array.isArray(node.paths)) {
+    for (let index = 0; index < node.paths.length; index += 1) {
+      const pathNodes = node.paths[index]
+      if (Array.isArray(pathNodes) && pathNodes.length === 0) {
+        issues.push(
+          semantic("ECP_MANIFEST_INVALID", `path ${index + 1} has no nodes`, `${path}/paths/${index}`, id),
+        )
+      }
     }
-  })
+  }
 }
 
 function checkStepContract(
@@ -893,7 +955,7 @@ function checkStep(
   node: Record<string, unknown>,
   path: string,
   id: string | undefined,
-  state: SemanticState,
+  _state: SemanticState,
   issues: ValidationIssue[],
   inputNames: Set<string>,
   configs: Map<string, ConfigObject>,
@@ -906,11 +968,6 @@ function checkStep(
   }
   if (asName && inputNames.has(asName)) {
     issues.push(semantic("ECP_MANIFEST_INVALID", `as ${asName} is already an execution input.`, `${path}/as`, id))
-  }
-  if (state.inLoop && asName && (mode ?? "create") === "create") {
-    issues.push(
-      semantic("ECP_COMMIT_CONFLICT", `create mode inside a loop would fail on the next round. Use replace, append, or merge.`, `${path}/mode`, id),
-    )
   }
   if (typeof node.config === "string" && !configs.has(node.config)) {
     const names = [...configs.keys()]
@@ -932,67 +989,50 @@ function checkStep(
 
 function checkLoopFields(node: Record<string, unknown>, path: string, id: string | undefined, all: ValidationIssue[]): void {
   const issues = { push: (issue: ValidationIssue) => (loopFieldIssuePaths.set(issue, path), all.push(issue)) }
-  const mode = typeof node.mode === "string" ? node.mode : "while"
-  const hasRef = typeof node.ref === "string"
-  const hasExpr = typeof node.expr === "string"
-  if (hasRef === hasExpr) {
-    issues.push(
-      semantic(
-        "ECP_MANIFEST_INVALID",
-        `Loop in ${mode} mode requires exactly one of ref and expr.`,
-        hasRef || hasExpr ? path : `${path}/ref`,
-        id,
-      ),
-    )
+  const mode = typeof node.mode === "string" ? node.mode : undefined
+  if (mode !== "for" && mode !== "forEach") {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "Loop mode must be for or forEach.", `${path}/mode`, id))
+    return
+  }
+  if (node.end !== undefined) {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "Loop end is not stored in the manifest.", `${path}/end`, id))
+  }
+  if (node.into !== undefined) {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "Loop into is removed; read body keys as arrays.", `${path}/into`, id))
+  }
+  if (node.maxRounds !== undefined) {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "maxRounds is not allowed.", `${path}/maxRounds`, id))
   }
   if (node.throttle !== undefined) {
     issues.push(semantic("ECP_MANIFEST_INVALID", `Loop in ${mode} mode does not support throttle.`, `${path}/throttle`, id))
   }
-  if (mode === "while") {
-    if (node.maxRounds === undefined) {
-      issues.push(semantic("ECP_MANIFEST_INVALID", "while loop requires maxRounds.", `${path}/maxRounds`, id))
-    }
-    for (const [field, pointer] of [
-      ["as", "as"],
-      ["collect", "collect"],
-      ["into", "into"],
-      ["concurrency", "concurrency"],
-      ["onError", "onError"],
-    ] as const) {
-      if (node[field] !== undefined) {
-        issues.push(
-          semantic("ECP_MANIFEST_INVALID", `${field} is not allowed in while loop mode.`, `${path}/${pointer}`, id),
-        )
-      }
-    }
+  const input = isRecord(node.input) ? node.input : undefined
+  if (node.as === undefined) {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "Loop requires as.", `${path}/as`, id))
   }
   if (mode === "for") {
-    if (node.as === undefined) {
-      issues.push(semantic("ECP_MANIFEST_INVALID", "for loop requires as.", `${path}/as`, id))
+    if (!input || input.count === undefined) {
+      issues.push(semantic("ECP_MANIFEST_INVALID", "for loop requires input.count.", `${path}/input/count`, id))
     }
-    for (const [field, pointer] of [
-      ["maxRounds", "maxRounds"],
-      ["collect", "collect"],
-      ["into", "into"],
-      ["concurrency", "concurrency"],
-      ["onError", "onError"],
-    ] as const) {
+    for (const [field, pointer] of ["concurrency", "onError"] as const) {
       if (node[field] !== undefined) {
-        issues.push(
-          semantic("ECP_MANIFEST_INVALID", `${field} is not allowed in for loop mode.`, `${path}/${pointer}`, id),
-        )
+        issues.push(semantic("ECP_MANIFEST_INVALID", `${field} is not allowed in for loop mode.`, `${path}/${pointer}`, id))
       }
+    }
+    if (input?.items !== undefined) {
+      issues.push(semantic("ECP_MANIFEST_INVALID", "for loop must not set input.items.", `${path}/input/items`, id))
     }
   }
   if (mode === "forEach") {
-    for (const field of ["as", "collect", "into"] as const) {
-      if (node[field] === undefined) {
-        issues.push(semantic("ECP_MANIFEST_INVALID", `forEach loop requires ${field}.`, `${path}/${field}`, id))
-      }
+    if (!input || input.items === undefined) {
+      issues.push(semantic("ECP_MANIFEST_INVALID", "forEach loop requires input.items.", `${path}/input/items`, id))
     }
-    if (node.maxRounds !== undefined) {
-      issues.push(semantic("ECP_MANIFEST_INVALID", "maxRounds is not allowed in forEach loop mode.", `${path}/maxRounds`, id))
+    if (input?.count !== undefined) {
+      issues.push(semantic("ECP_MANIFEST_INVALID", "forEach loop must not set input.count.", `${path}/input/count`, id))
     }
+  }
+  if (Array.isArray(node.steps) && node.steps.length === 0) {
+    issues.push(semantic("ECP_MANIFEST_INVALID", "the loop has no nodes", `${path}/steps`, id))
   }
 }
 
@@ -1224,6 +1264,23 @@ function trim(value: unknown, max: number): unknown {
   const text = JSON.stringify(value)
   if (text === undefined || text.length <= max) return value
   return text.slice(0, max)
+}
+
+/**
+ * L2 issue for one entry in `detached`.
+ * @category Environment
+ */
+export function detachedIssue(index: number, entry: unknown): ValidationIssue {
+  const id = isRecord(entry) && typeof entry.id === "string" ? entry.id : undefined
+  return {
+    ...semantic(
+      "ECP_NODE_DETACHED",
+      id === undefined ? "Step isn't connected to the flow" : `Step ${id} isn't connected to the flow`,
+      `/detached/${index}`,
+      id,
+    ),
+    suggestions: ["Reconnect it or delete it"],
+  }
 }
 
 function semantic(code: ValidationIssue["code"], message: string, path: string, nodeId?: string): ValidationIssue {

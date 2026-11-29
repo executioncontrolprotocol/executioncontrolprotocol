@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/formatters",
-  "version": "0.60.0",
+  "version": "0.61.0",
   "description": "JSON and TOON formatters for ECP retrieve/execute output.",
   "type": "module",
   "engines": {

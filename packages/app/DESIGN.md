@@ -212,8 +212,11 @@ Square icon buttons (32×32) for secondary actions (e.g. Validate).
 
 ### Execution canvas
 
-- **Nodes:** `surface-container` cards with `outline-variant` border; selected/active nodes use `border-primary` and `glow-primary`.
-- **Edges:** 2px `primary` SVG paths at 60% opacity.
+- **Nodes:** `surface-container` cards with `outline-variant` border; selected/active nodes use `border-primary` and `glow-primary`. One **control** node (Kind: if · for each · for · parallel); each card has a FLOW section and a DATA section.
+- **Flow lines:** 3px curves at 85% opacity between flow handles, derived from the manifest tree: grey sequence and
+  parallel, green `then`, red `else`, indigo loop body. Not interactive. A node reached by more than one line (a join)
+  shows `(join)` after its `do`.
+- **Data branches:** 1.6px cyan curves (`#22d3ee`) from an output to the input that reads it; plain port-to-port curves.
 - **Canvas header:** Semi-transparent `surface-container-high/40` strip with uppercase `label-sm` title.
 - **Controls:** 40×40 floating buttons bottom-left with `shadow-lg`.
 

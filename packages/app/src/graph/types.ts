@@ -2,10 +2,10 @@ import type { CommitMode, JsonSchema } from "@executioncontrolprotocol/protocol"
 
 /**
  * How a step input is supplied on the graph: a literal value, a `$ref` / `$state`
- * path, a `$expr` computed in QuickJS, or a `$script` value.
+ * path, or a `$script` value.
  * @category App
  */
-export type ReactFlowPortBinding = "literal" | "ref" | "expr" | "script"
+export type ReactFlowPortBinding = "literal" | "ref" | "script"
 
 /**
  * Port on a React Flow step or I/O node.
@@ -35,8 +35,8 @@ export interface ReactFlowPort {
   refPath?: string
   /** True when the `$ref` is `optional`. */
   refOptional?: boolean
-  /** `$expr` function source, when `binding` is `expr`. */
-  exprSource?: string
+  /** Number of branches when `binding` is a merge-port `$ref` list (at least 2). */
+  refBranchCount?: number
   /** `$script.source`, when `binding` is `script` and the script is inline. */
   scriptSource?: string
   /** `$script.path`, when `binding` is `script` and the script is a file. */
@@ -48,6 +48,12 @@ export interface ReactFlowPort {
  * @category App
  */
 export interface ReactFlowStepData {
+  /** True when this node's `do` is the join of an `if` or `parallel`. */
+  flowJoinTarget?: boolean
+  /** One-line capability summary (definition line), when the catalogue has it. */
+  summary?: string
+  /** True when the step is listed under manifest `detached`. */
+  detached?: boolean
   /** Display label (`label`, else the node id). */
   label: string
   /** Capability id (`uses`). */
@@ -58,19 +64,11 @@ export interface ReactFlowStepData {
   mode?: CommitMode
   /** Config object id, when set. */
   config?: string
-  /** Step `expr` gate source, when the step is gated. */
-  exprBadge?: string
   /** Input handles. */
   inputs: ReactFlowPort[]
   /** Output handles. */
   outputs: ReactFlowPort[]
 }
-
-/**
- * Runtime highlight for branch arm and loop body step sets.
- * @category App
- */
-export type ReactFlowArmRunState = "idle" | "taken" | "skipped"
 
 /**
  * Execution I/O projection (`execution.accepts` / `execution.returns`); not a capability step.
@@ -94,72 +92,85 @@ export interface ReactFlowIoData {
 }
 
 /**
- * Decorative frame around a parallel line (not a dagre parent; drawn after layout).
+ * Kind label shown on the unified control node.
  * @category App
  */
-export interface ReactFlowFrameData {
-  /** Parallel or loop node id in the execution manifest. */
-  structureId: string
-  /** Parallel line index (always `0` for loop frames). */
-  armIndex: number
-  /** Structure label when the parallel node declares one, or a loop summary label. */
-  label?: string
-}
+export type ReactFlowControlKind = "if" | "forEach" | "for" | "parallel"
 
 /**
- * Target handle id for a `forEach` loop node's `ref` port.
+ * Unified payload for `if`, `loop`, and `parallel` control nodes on the graph.
  * @category App
  */
-export const LOOP_REF_HANDLE = "ref"
-
-/**
- * Target handle id for a `forEach` loop node's `collect` port.
- * @category App
- */
-export const LOOP_COLLECT_HANDLE = "collect"
-
-/**
- * Source handle id for a `forEach` loop node's `into` array output.
- * @category App
- */
-export const LOOP_INTO_HANDLE = "into"
-
-/**
- * Source handle id for a loop node's current item / iteration variable (`as`).
- * @category App
- */
-export const LOOP_ITEM_HANDLE = "item"
-
-/**
- * Payload for a loop head structure node on the graph (all loop modes).
- * @category App
- */
-export interface ReactFlowLoopItemsData {
+export interface ReactFlowControlData {
+  /** True when this node's `do` is the join of an `if` or `parallel`. */
+  flowJoinTarget?: boolean
+  /** True when the control is listed under manifest `detached`. */
+  detached?: boolean
+  /** Kind shown read-only in the App. */
+  controlKind: ReactFlowControlKind
   /** Display label (`label`, else the node id). */
   label: string
-  /** Loop mode. */
-  mode: "while" | "for" | "forEach"
-  /** `ref` path (without `state.`), when the loop declares `ref`. */
-  refPath?: string
-  /** Item state key (`as`), for `for` / `forEach`. */
+  /** `if` condition expression, when set. */
+  expression?: string
+  /** `if` condition script source (shown when there is no expression), when set. */
+  script?: string
+  /** Configured `parallel` max concurrency, when set. */
+  maxConcurrency?: number
+  /** Loop state key (`as`), when set. */
   as?: string
-  /** `collect` path (without `state.`), for `forEach`. */
-  collectPath?: string
-  /** `into` state key, for `forEach`. */
-  into?: string
-  /** Loop `expr` badge when the loop is expr-driven. */
-  exprBadge?: string
-  /** `maxRounds` for `while` loops. */
-  maxRounds?: number
-  /** Configured concurrency (default 1), for `forEach`. */
+  /** Parallel path count. */
+  pathCount?: number
+  /** Configured concurrency (`forEach`, default 1). */
   concurrency?: number
-  /** Item error policy, for `forEach`. */
+  /** Item error policy (`forEach`). */
   onError?: "fail" | "continue"
-  /** Input handles (`ref`, `expr`, `collect`). */
+  /** Input handles. */
   inputs: ReactFlowPort[]
-  /** Output handles (`item`, `into`). */
+  /** Output handles. */
   outputs: ReactFlowPort[]
 }
+
+/**
+ * Payload for an `if` condition node on the graph.
+ * @category App
+ */
+export type ReactFlowIfData = ReactFlowControlData & { controlKind: "if" }
+
+/**
+ * Payload for a loop start node on the graph.
+ * @category App
+ */
+export type ReactFlowLoopItemsData = ReactFlowControlData & { controlKind: "forEach" | "for" }
+
+/**
+ * Payload for a parallel start node on the graph.
+ * @category App
+ */
+export type ReactFlowParallelData = ReactFlowControlData & { controlKind: "parallel" }
+
+/** Target handle id for an unused multi-cardinal input slot (not stored in the manifest). @category App */
+export const EMPTY_INPUT_PORT_ID = "__empty"
+
+/** Target handle for a `forEach` loop's `items` input. @category App */
+export const LOOP_ITEMS_HANDLE = "items"
+
+/** Target handle for a `for` loop's `count` input. @category App */
+export const LOOP_COUNT_HANDLE = "count"
+
+/** Source handle for a loop's current item (`forEach`). @category App */
+export const LOOP_ITEM_HANDLE = "item"
+
+/** Source handle for a loop's iteration index (`for` / `forEach`). @category App */
+export const LOOP_INDEX_HANDLE = "index"
+
+/** Handle id of an `if` then-side scope (a read-order scope key; an `if` has no data port). @category App */
+export const IF_THEN_HANDLE = "then"
+
+/** Handle id of an `if` else-side scope (a read-order scope key; an `if` has no data port). @category App */
+export const IF_ELSE_HANDLE = "else"
+
+/** Prefix of a `parallel` path scope key (`path-1`, ...; a `parallel` has no data port). @category App */
+export const PARALLEL_PATH_HANDLE_PREFIX = "path-"
 
 /**
  * React Flow node.
@@ -169,62 +180,35 @@ export interface ReactFlowNode {
   /** Node id: the execution step id, or a synthetic `ecp:` id for I/O nodes. */
   id: string
   /** Node type for the viewer. */
-  type: "ecp-step" | "ecp-io" | "ecp-frame" | "ecp-loop"
+  type:
+    | "ecp-step"
+    | "ecp-io"
+    | "ecp-loop"
+    | "ecp-if"
+    | "ecp-parallel"
   /** Layout position (absolute; the canvas is the execution surface). */
   position: { x: number; y: number }
   /** Node payload. */
-  data: ReactFlowStepData | ReactFlowIoData | ReactFlowFrameData | ReactFlowLoopItemsData
+  data:
+    | ReactFlowStepData
+    | ReactFlowIoData
+    | ReactFlowLoopItemsData
+    | ReactFlowIfData
+    | ReactFlowParallelData
   /** Soft size hint from layout. */
-  style?: { width?: number; height?: number }
-  /** Draw order; frames sit behind steps. */
+  style?: { width?: number; height?: number; pointerEvents?: string }
+  /** Draw order. */
   zIndex?: number
 }
 
 /**
- * Edge kind. `control` edges are layout-only and never published.
+ * Edge kind: `data` is a `$ref` binding; `flow` is derived from the tree.
  * @category App
  */
-export type ReactFlowEdgeKind = "data" | "control" | "route"
+export type ReactFlowEdgeKind = "data" | "flow"
 
 /**
- * Structural route subtype for published non-data edges.
- * @category App
- */
-export type ReactFlowRouteKind = "branch" | "parallel" | "loop" | "sequence"
-
-/**
- * Metadata on a published route edge (branch, parallel or loop structure).
- * @category App
- */
-export interface ReactFlowRouteEdgeData {
-  /** Discriminator. */
-  kind: "route"
-  /** Structural subtype. */
-  route: ReactFlowRouteKind
-  /** Branch, parallel or loop node id in the execution manifest (or an arbitrary id for `sequence`). */
-  structureId?: string
-  /** Branch arm index or parallel line index. */
-  armIndex?: number
-  /** Arm or structure label when present. */
-  label?: string
-  /** Branch arm `expr` or loop `expr` source. */
-  exprBadge?: string
-  /** Full `expr` source for the edge inspector (not the badge). */
-  exprSource?: string
-  /** True for the branch arm without `expr` (the default arm). */
-  defaultArm?: boolean
-  /** Loop `maxRounds` (`while` mode). */
-  maxRounds?: number
-  /** Loop repetition mode when `route` is `loop`. */
-  loopMode?: "while" | "for" | "forEach"
-  /** True for the visual loop-back edge (excluded from dagre ranks). */
-  loopBack?: boolean
-  /** Leaf step ids under this arm, line or loop body (for skipped styling). */
-  stepIds?: string[]
-}
-
-/**
- * Data edge payload (published `$ref` / `$expr` bindings).
+ * Data edge payload (published `$ref` bindings).
  * @category App
  */
 export interface ReactFlowDataEdgeData {
@@ -232,24 +216,35 @@ export interface ReactFlowDataEdgeData {
   kind: "data"
   /** Dotted input path on the target step (`targetHandle`). */
   inputPath: string
+  /** Manifest binding path (`walkInputRefs` path) for edits. */
+  bindingPath?: string
+  /** `$script.params` key when the binding is a script param ref. */
+  paramKey?: string
   /** State path the edge reads (after `parseStateRef`). */
   statePath: string
 }
 
+/** Stroke colour family for a derived flow edge. @category App */
+export type FlowEdgeTint = "sequence" | "then" | "else" | "loop" | "parallel"
+
 /**
- * Layout-only control edge between structure nodes.
+ * Derived flow edge (manifest tree order).
  * @category App
  */
-export interface ReactFlowControlEdgeData {
+export interface ReactFlowFlowEdgeData {
   /** Discriminator. */
-  kind: "control"
+  kind: "flow"
+  /** Stroke colour family. */
+  tint: FlowEdgeTint
+  /** Target `do` is a join for an `if` / `parallel`. */
+  joinTarget?: boolean
 }
 
 /**
- * Data or layout-control edge payload.
+ * Data or flow edge payload.
  * @category App
  */
-export type ReactFlowPlainEdgeData = ReactFlowDataEdgeData | ReactFlowControlEdgeData
+export type ReactFlowPlainEdgeData = ReactFlowDataEdgeData | ReactFlowFlowEdgeData
 
 /**
  * React Flow edge.
@@ -267,7 +262,7 @@ export interface ReactFlowEdge {
   /** Target handle id. */
   targetHandle?: string
   /** Edge metadata. */
-  data: ReactFlowPlainEdgeData | ReactFlowRouteEdgeData
+  data: ReactFlowPlainEdgeData
 }
 
 /**
@@ -303,7 +298,7 @@ export type CapabilitySchemaIndex = Record<string, CapabilityIoSchemas>
  * @category App
  */
 export interface ReactFlowEncodeOptions {
-  /** Rank direction for dagre. Default `LR`. */
+  /** Reserved for alternate layout directions. Default `LR`. */
   direction?: "LR" | "TB"
   /** Node width used for layout. */
   nodeWidth?: number
@@ -311,6 +306,8 @@ export interface ReactFlowEncodeOptions {
   nodeHeight?: number
   /** Capability I/O JSON Schemas. Without them, ports come from `input` keys only. */
   capabilitySchemas?: CapabilitySchemaIndex
+  /** Capability `contract` / `code` metadata for transform and multi-cardinal ports. */
+  capabilityMeta?: Record<string, { contract?: "step"; code?: "script" | "expression"; summary?: string }>
 }
 
 /**
@@ -344,14 +341,14 @@ export interface ReactFlowStepStatusDetail {
 }
 
 /**
- * Detail for `arm:status` progress events (branch arm selection).
+ * Detail for `if:choice` progress events.
  * @category App
  */
-export interface ReactFlowArmStatusDetail {
-  /** Branch node id. */
-  structureId: string
-  /** Selected arm index, or `null` when no arm ran. */
-  arm: number | null
+export interface ReactFlowIfChoiceDetail {
+  /** `if` node id. */
+  ifId: string
+  /** Taken side, or `null` when neither side ran. */
+  side: "then" | "else" | null
 }
 
 /**
@@ -363,8 +360,6 @@ export interface ReactFlowLoopRoundDetail {
   structureId: string
   /** Current round (0-based). */
   round: number
-  /** True when the loop stopped because it reached `maxRounds`. */
-  exhausted?: boolean
 }
 
 /**
@@ -381,7 +376,6 @@ export interface ReactFlowLoopProgressDetail {
   /** Failed items when `onError: continue`. */
   failed?: number
 }
-
 
 /**
  * Terminal or interrupted outcome of a run, as shown on the graph.

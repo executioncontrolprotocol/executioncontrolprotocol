@@ -28,19 +28,19 @@
     }
   ],
   "entry": "./dist/index.js",
-  "hash": "dc109ca64cc985d8132e830565ceafc3717699251fa137281a5109bed9f08942",
+  "hash": "bc2199a733d5fae097c77738cb2fd0b0b859b87508fb619b3ebf49c86cf18338",
   "plugin": {
     "description": "Supplies step-contract capabilities so executions can declare accepts, returns and scripts on the step node.",
     "id": "@executioncontrolprotocol/core",
     "package": "@executioncontrolprotocol/core",
     "summary": "Core transform, step-contract and CSV capabilities bundled with the host.",
-    "version": "0.60.0"
+    "version": "0.61.0"
   },
   "pluginSchema": {
-    "hash": "957f38478fdbd6c1c93c5b5f954ce5e3964eaace0a5daa93613b2e232011a7ff",
+    "hash": "586d2b5c7e0c1d105a3cbb93d084d03be0e97253ae49eaea4882b7998c5b5814",
     "path": "./ecp.schema.json"
   },
   "schema": "@executioncontrolprotocol.plugin-manifest",
-  "sdkVersion": "0.60.0",
+  "sdkVersion": "0.61.0",
   "version": "2.0"
 }

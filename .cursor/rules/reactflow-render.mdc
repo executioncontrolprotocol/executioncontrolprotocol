@@ -1,27 +1,28 @@
----
-description: React Flow graph rendering conventions for the App (packages/app)
-globs: packages/app/src/graph/**/*
-alwaysApply: false
----
-
 # React Flow render
 
-Follow `packages/app/REACTFLOW_RENDER.md`. The App stays in the realignment as a client of the
-host API; its graph renders **execution manifests (v2)**.
+Follow `packages/app/REACTFLOW_RENDER.md`. The App renders **execution manifests (v2)** with the
+graph model: nodes, flow ports, data ports, flow lines, branches. See `realignment/graph-model.md`.
 
 Non-negotiables:
 
-- Published edges are **`data` or `route`**. Data edges come from `$ref` / `$state` (including
-  nested paths) and from `expr` gates that read state, with handles. Route edges publish
-  parallel / branch / loop (`while`, `for`, `forEach`) structure. Strip unlabeled layout-control
-  edges; never
-  invent fake `$ref`s for structure.
-- Do not emit `ecp-group` / `parentId` containers. Parallel lines may use post-layout
-  `ecp-frame` overlays (no `parentId`); branch and loop structure stay on route connectors.
-- Port bindings are literals, `$ref` / `$state`, `$script` (in `input`), and plain transform
-  `script` objects; data edges are `$ref` only (plus loop `ref` / `collect` / `into` for `forEach`).
-  Make sure output and nested input handles exist for every edged ref.
-- Ports come from capabilities' JSON Schemas in plugin manifests, not from zod at run time.
-- Fan-out through multiple `$ref`s is supported. Don't invent multi-source fan-in on one input
-  key.
-- Legacy `.when()` gates in v1 manifests map to `expr` in v2.
+- Published edges are of two kinds only. **`ecp-flow`** edges are derived from the manifest tree by
+  `packages/app/src/graph/flow-edges.ts`: list order, `then` / `else` / `each` / `path N` nesting, joins.
+  They are never stored in the manifest. Flow editing (`flow-edit.ts`, `connectFlow` / `deleteFlow`)
+  splices the tree when drawing or detaching; invalid drops are refused in `isValidConnection`.
+  **`ecp-data`** edges are branches: `$ref` / `$state` bindings only.
+- **Lines are plain.** Every line (flow, data, and the connection line while drawing) is React Flow's default
+  bezier between its two handles: no routed paths, detours, lanes or offsets.
+- **Nodes are always above lines.** Nodes render at `zIndex` 1000; every edge stays below that, selected or not
+  (no `elevateEdgesOnSelect`). A line passing a node goes behind it.
+- No rail, tunnels or end markers. Nothing in the App paints a grey rail, a coloured tube, a membership
+  frame or an `end` node.
+- Node body, top to bottom: title, capability line plus definition line, `FLOW` section, `DATA` section
+  (`realignment/mockups/flow-ports-node-anatomy.svg`, `flow-ports-if-else.svg`). Row heights come from
+  one module (`node-body-metrics.ts`) shared by the node components and layout.
+- Flow handle ids carry the `flow-` prefix (`flow-do`, `flow-then`, `flow-else`, `flow-each`,
+  `flow-path-N`). `isDataHandle` is false for them so a flow handle can never write a `$ref`.
+- **`if`**, **`parallel`** and **`loop`** are React Flow nodes rendered by one control component
+  (Kind: if · for each · for · parallel).
+- Branches are drawn only for **`$ref`** / **`$state`** bindings (inputs, step `as`, loop `item` /
+  `index`, merge-port `$ref` lists). `if` and `parallel` have no data outputs.
+- Run dimming: `if.select` dims the nodes and `ecp-flow` edges of the untaken side.

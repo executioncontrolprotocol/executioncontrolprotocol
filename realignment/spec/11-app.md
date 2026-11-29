@@ -1,75 +1,151 @@
 # 11 — App (MVP)
 
-A React app served by the host at `/app/`, talking only to the host HTTP API (09). View and run;
-expression editing on graph edges is in scope. The node panel, JSON view and other views stay
-read-only.
+A React app served by the host at `/app/`, talking only to the host HTTP API (09). The App
+views, runs and edits executions on the canvas. The JSON view stays read-only.
 
 ## Opening
 
 - **Path is the default.** `ecp app [path]` opens `/app/#token=<token>&open=<absolute path>`; with no
   argument it opens `&dir=<cwd>`, which lists the `*.ecp.json` files under the CLI's working
   directory (depth 3, max 200) to pick from. `ecp app --id <id>` opens a saved execution.
-- **Hot reload is always on** for path-opened executions: the App watches the execution file
-  and every file its `$script.path` entries reference, and reloads, re-validates and re-lays-out
-  on each change. There is no toggle. Saved executions (by id) reload on storage changes the
-  same way. The App reads the token
+- **Hot reload is always on** for path-opened executions: the App subscribes to
+  `GET /v1/watch` with the `{ path }` or `{ id }` it opened; the host reports changes to that
+  execution and to every `$script.path` file; there is no toggle. Saved executions (by id)
+  reload on storage changes the same way. The App reads the token
   from the fragment, keeps it in `sessionStorage`, removes the fragment from the URL
   (`history.replaceState`), and sends `Authorization: Bearer` on every API call.
-- The home view (no `open`) shows the `*.ecp.json` files for `dir` (if given), saved executions
-  (`retrieve { type: "execution" }`), recent runs (`retrieve { type: "run" }`), and a field to
-  open any file path.
+- The home view (no `open`) lists executions via `retrieve { type: "execution", filter: { dir } }`
+  when `dir` is given, saved executions (`retrieve { type: "execution" }`), recent runs
+  (`retrieve { type: "run" }`), and a field to open any path via `retrieve { type: "execution",
+  path }`.
 
 ## Views
 
 | View | Content | Data |
 | --- | --- | --- |
-| Graph | React Flow canvas of the execution: step nodes (capability id, label, status), route edges for branch arms / loop / parallel lines (labelled with arm label or `expr` text, loop `maxRounds`), data edges from `$ref` / `$state` / `expr` reads | Manifest from `retrieve` (id) or `GET /v1/file` (path; see "Files") |
-| Node panel | Selected node: capability summary and description, input bindings (literal / ref / expr / script), step `accepts`/`returns` when declared on the step else capability schemas (collapsible JSON), transform `script` or `expression` in a textarea when editable (inline `source` via execution commit; `path` via `GET`/`PUT /v1/file`), config id | `retrieve { type: "capability", id }`, commit / file routes |
-| Edge panel | Selected data or route edge: source/target handles, `$ref` (optional / fallback) or step `expr` gate / route `expr` (textarea when editable); data bindings are `$ref` only. Syntax via `execute { mode: "validate", execution: <draft> }` (`ECP_EXPR_INVALID` at the edited pointer only); save via `PUT /v1/file` (path) or `commit { type: "execution", action: "update", ifVersion }` (id). Payloads: `retrieve { type: "run", include: ["steps", "state"] }` for the selected or live run (source from state along the read path, target from the step record's resolved `input`; not on `step.end` events) | Host execute / commit / file routes |
-| Validation | Issues list (code, message, path, suggestions); clicking an issue selects the node; nodes with errors get an error badge | `execute { mode: "validate" }` |
-| Run | Input form generated from `execution.accepts` (string, number, integer, boolean, enum, object/array as JSON textarea); Run button; live per-node status (running / completed / skipped / failed / cancelled), loop overlays (`while`/`for`: round on the loop node; `forEach`: `done / count` on the loop node, `item N` on body steps from `loop.item.*` events), selected branch arm highlighted; result JSON; error with issues | `execute { wait: false }` then `/v1/watch?runId=` |
+| Graph | React Flow canvas: steps and one control node per `if` / `loop` / `parallel`; each node has a **FLOW** section (`do` in, `then` / `else` / `each` / `path N` out) and a **DATA** section (typed ports). Flow lines are derived from the manifest tree (never stored) and drawn between flow ports (`ecp-flow` edges); data branches (`ecp-data` edges) are drawn for `$ref` / `$state` only; `manifest.detached` nodes sit off the main chain with a **disconnected** badge | `retrieve { type: "execution", id or path }` |
+| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
+| Add-node menu | **Core** group first (control node and `contract: "step"` + `code: "script"` capabilities), then plugin groups | `retrieve { type: "capability" }` |
+| Edge panel | Selected branch: source node and port, target node and port, and a **Delete** button that removes the `$ref` (the input becomes unbound; validation reports it when required). Nothing else is editable here. Autosave via `commit { type: "execution", action: "update", id \| path, ifVersion, draft: true }` | execution `commit` |
+| Validation | Issues list (code, message, path, suggestions); clicking an issue selects the node; nodes with errors get an error badge | `issues` from execution `retrieve` and draft `commit`; `execute { mode: "validate" }` |
+| Run | Input form from `execution.accepts`; live step status; `if.select` dims the untaken side (its nodes and its `ecp-flow` lines, up to and including the line into the join); loop overlays: `round N` on the control node (`loop.round`); forEach: `loop.start` / `loop.item.*` / `loop.end`; result JSON; errors with issues | `execute { wait: false }` then `/v1/watch?runId=` |
 | Runs | Run history for this execution; selecting a run replays its statuses on the graph and shows step inputs/outputs (redacted) | `retrieve { type: "run", filter: { executionId }, include: ["steps"] }` |
 | JSON | Read-only Monaco view of the manifest | — |
 
-## Files
+## Host API
 
-Path-opened executions use three host routes (09):
+The App calls only these host routes (09):
 
-- `GET /v1/files?dir=<absolute>` lists `*.ecp.json` files under `dir` (depth 3, max 200,
-  skipping `node_modules` and dot-folders).
-- `GET /v1/file?path=<absolute>` returns the text of a `.ecp.json` file, or of a file referenced
-  by an open execution's `$script.path` (read-only, max 2 MB).
-- `PUT /v1/file?path=<absolute>` writes an existing `.ecp.json` that the App has open on
-  `GET /v1/watch?path=` (same auth; max 2 MB).
-- `GET /v1/watch?path=<absolute>` streams a change event whenever that execution file **or any
-  of its `$script.path` files** changes (`fs.watch`, 100 ms debounce, 2 s poll fallback). The set
-  of watched script files is recomputed after each reload.
-- `GET /v1/runs/:runId/artifacts/:name` streams a captured artifact (same Bearer auth as the API).
-  Names must pass `assertSafeArtifactName`; unknown or invalid names return `ECP_NOT_FOUND`. The
-  run output panel loads `image/*` captures inline when `sizeBytes` is at most 8 MiB; other types
-  are download links.
+- `POST /v1/retrieve`, `POST /v1/execute`, `POST /v1/commit`.
+- `GET /v1/watch` with the same `{ id }` or `{ path }` address as `retrieve`, plus the existing
+  `types` and `runId` query parameters. For a path, the host streams a change event whenever the
+  execution file **or any of its `$script.path` files** changes (`fs.watch`, 100 ms debounce, 2 s
+  poll fallback); the set of watched script files is recomputed after each reload.
+- `GET /v1/runs/:runId/artifacts/:name` (artifact names, not filesystem paths). Names must pass
+  `assertSafeArtifactName`; unknown or invalid names return `ECP_NOT_FOUND`. The run output
+  panel loads `image/*` captures inline when `sizeBytes` is at most 8 MiB; other types are
+  download links.
+
+There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
+
+- Open an execution with `retrieve { type: "execution", path }` or `{ id }`.
+- The home directory list is `retrieve { type: "execution", filter: { dir } }`. Stored
+  executions are `retrieve { type: "execution" }` or `{ query }`.
+- Save with `commit { type: "execution", action: "update", path | id, object, ifVersion, draft: true }`.
+- Script files travel with the execution: `include: ["scripts"]` on `retrieve`, `scripts` on `commit`.
 
 ## Behaviour
 
 - Hot reload: on a file/storage change event, re-fetch, re-validate, re-layout within 500 ms
   (keep viewport and selection when node ids persist). A file that fails to parse keeps the last
   good graph on screen and shows the load error (`ECP_EXECUTION_LOAD`) until the next good save.
-  Reloading never interrupts a run in progress; the run panel keeps showing it. A dirty edge-edit
-  draft is discarded on external reload with a one-line note.
-- Layout: dagre, left-to-right; parallel lines stacked with a non-parent `ecp-frame` overlay per
-  line (structure label on the frame, not repeated on route edges); every `loop` gets a head `ecp-loop`
-  node (`ref` / `expr` / `collect` inputs, `item` / `into` outputs as applicable); `forEach` adds a
-  frame around the body; `while` / `for` loop-backs go from body exits to the head; branch arms fan out.
-  Never set `parentId` (`.cursor/rules/reactflow-render.mdc`).
-- **Connectivity (graph).** C1: every state-bound step or loop input (`$ref` / `$state`, nested paths,
-  `$script.params`, step `expr`, loop `ref` / `expr` / `collect`, loop item, execution inputs,
-  `forEach` `into`, `returns` keys) has a visible data edge from its source. C2: every non-frame node has
-  at least one visible edge; otherwise-orphaned nodes keep sequence routes (`route: "sequence"`). See
-  `packages/app/REACTFLOW_RENDER.md`.
+  Reloading never interrupts a run in progress; the run panel keeps showing it. A text edit still
+  inside the 500 ms autosave pause is discarded on external reload with a one-line note.
+- Layout: tree layout, left to right, extending `tree-layout.ts`. A chain is one row on a centerline shared by
+  Inputs, the steps and Outputs. An `if` puts `then` above and `else` below its control node (a lone side goes
+  above or below; an empty side takes no row); a `parallel` stacks its paths with the middle path on the centerline;
+  a loop body goes to the right of the loop. The **join** (the node after the `if` / `parallel`, or Outputs, or the
+  enclosing structure's join) sits on the centerline after the widest side. Row heights come from the node body
+  (FLOW rows plus DATA rows; card width 230 px, Inputs / Outputs 180 px). **Control nodes** (`ecp-if`,
+  `ecp-parallel`, `ecp-loop`) are one component with Kind. There are no rail, tunnel or end-marker nodes: five node
+  types only (`ecp-step`, `ecp-io`, `ecp-loop`, `ecp-if`, `ecp-parallel`). See `packages/app/REACTFLOW_RENDER.md`
+  and `realignment/graph-model.md`.
+- **Flow lines** (`ecp-flow`, id `flow:<source>:<sourceHandle>:<target>`, derived by `flowEdges(manifest)`): a step or
+  loop sends `then` to the next node of its list; an `if` or `parallel` has no line off the structure, each side or
+  path starts at its handle (`flow-then`, `flow-else`, `flow-path-N`) and its last node ends at the join; a loop sends
+  `flow-each` to its first body node and its own `then` to what follows it. Tints: grey sequence and parallel,
+  green `then`, red `else`, indigo loop body (a side tint wins over indigo). **Flow editing** splices the manifest
+  tree in `packages/app/src/graph/flow-edit.ts`: draw between flow ports moves the target chain; delete detaches the
+  suffix as separate `detached` roots; invalid drops are refused during the drag (`isValidConnection`) and leave the
+  manifest unchanged.
+- **Connectivity (graph).** C1: every `$ref` / `$state` in step or control `input` (including nested
+  paths, merge-port lists, and `$script.params`) is drawn as a **data branch** from its producer
+  (execution inputs, step `as`, loop `item` / `index`). Branches after a loop carry arrays; the graph shows that on the reading
+  port type (`T[]`). Literal-only inputs have no branch. Order is shown by flow lines, not data branches. A
+  `detached` step has a badge and no required connector.
+- Every canvas edit is a pure function `(manifest, action) → manifest` in `packages/app/src/graph/`.
+- Flow lines are selectable (wider hit target); their panel shows the two ports and **Detach** (suffix to `detached`).
+  Data branches stay on `ecp-data` only.
+- **Delete** (key and menu) by selection:
+
+  | Selection | Result |
+  | --- | --- |
+  | Branch | Removes the `$ref` on the target input |
+  | Step(s) | Removes them (the execution keeps at least one top-level step) |
+  | Control node | Removes it and splices its nodes into the parent: `then` before `else`, paths in order, the loop body. The menu also offers **Delete with its nodes** |
+  | Flow line | Detaches the target suffix into `detached` (join lines detach the whole successor chain) |
+  | Inputs, Outputs, nothing | Nothing |
+
+  **Delete** and **Backspace** apply the same rules to the canvas selection.
+- Reconnect a
+  detached **root step** by dragging a compatible data output onto its input: the binding is
+  written and the step is placed after the source (Inputs → first top-level step; loop `item` →
+  first body step). Detached `if`, loop, or parallel roots are not reattached this way (remove or
+  recreate them).
+- Right-click is always the App's, never the browser menu:
+  - **Node** (step or control node only): Configure; **Wrap in** `if` / `parallel` / `loop`;
+    Delete. Wrap `parallel` needs two or more siblings (one per path); with one selected node the
+    reason is "Select two or more nodes, one per path".
+  - **Control node** also: **Add node in then** / **else** (`if`), **Add node in path N** and **Add
+    path** (`parallel`), **Add node in the loop** (`loop`); and **Delete with its nodes**. A new node
+    goes first in that list.
+  - **Edge**: Configure; **Delete branch** (`ecp-data`) or **Detach flow line** (`ecp-flow`).
+  - **Empty canvas**: the capability menu; the node is inserted at the top level. To insert inside a side, a
+    path or a loop body use the control node's menu (**Add node in then** and so on).
+
+  Menus pick an action; Configure opens the right-hand panel. No modal configure dialog.
+- The capability menu is the same for canvas right-click and for dropping a connection on empty
+  canvas: search, grouped by plugin, keyboard navigation, fed by `retrieve { type: "capability",
+  query }`.
+- While dragging from a port, incompatible ports are dimmed and refuse the drop. A successful drop
+  writes `{ "$ref": "state.<as>[.<port>]" }` into the target node's `input` (or appends to a merge-port
+  list when the sources are on opposite sides of the same `if`). Targets are steps and control nodes
+  (`if`, `parallel`, loop driver `items` / `count`). By source: a step output writes
+  `state.<as>[.field]`; Inputs `state.<key>`; loop `item` / `index` → `state.<as>` /
+  `state.<as>Index`. A drop is refused when the types don't fit or the reader would
+  run before the writer: loop `item` / `index` are readable only inside their loop. A drop between flow ports
+  splices the tree (`connectFlow`); invalid flow drops are refused and the line shows muted red while dragging.
+  A drop on empty canvas (or on a flow line) opens the capability menu and
+  wires the first compatible port. If none is compatible, the step is still inserted, unwired.
+- Nodes can be dragged. Layout runs on open; dragged positions override it and are kept in the
+  browser only, not in the manifest. An **Auto layout** control clears them.
+- Autosave: no Save button. Edits apply to the latest **local** manifest; each change is
+  `commit { …, ifVersion, draft: true }` immediately, except text fields, which flush at 500 ms
+  after the last keystroke, on blur, and on unmount. A stale `ifVersion` (`ECP_VERSION_CONFLICT`)
+  reloads the execution, replays queued edits that still apply, and names any that were discarded.
+  Pending text inside the autosave pause is discarded on external reload with a one-line note. A
+  workspace header chip shows Saving…, Saved, or the save error; closing the tab prompts when a
+  commit or debounced edit is still pending.
+- Undo and redo sit in the canvas control bar next to zoom in, zoom out and fit, and on Ctrl/Cmd+Z,
+  Shift+Ctrl/Cmd+Z, and Ctrl/Cmd+Y when focus is not in a text field; **Delete** and **Backspace**
+  delete the current canvas selection under the same focus rules. A drag only stores a position
+  override and is not an undo step. Both are disabled while the canvas is read-only.
+- While a run is live or a replay is selected, the manifest cannot change: no editing menus, no
+  connecting, editors read-only. Dragging nodes is still allowed.
 - The App was ported from the pre-realignment tree into `packages/app` (`execution-to-reactflow.ts`,
   `extract-data-edges.ts`, `layout.ts`, `map-run-events.ts`, `ports-from-schema.ts`,
-  `EcpStepNode`, `EcpDataEdge`, `EcpRouteEdge`, `EcpIoNode`, `RunInputForm`, `RunOutputView`,
-  styles). Adapt to v2 (`expr`, markers, `uses`); ports come from JSON Schema (`accepts`/`returns`).
+  `EcpStepNode`, `EcpDataEdge`, structure node components, `EcpIoNode`, `RunInputForm`, `RunOutputView`,
+  styles). Manifest v2 (`uses`, markers, `if` / `parallel` / `loop`; flow lines derived, not stored); ports from JSON Schema (`accepts`/`returns`).
   Port type labels: `file` / `file!` for `x-ecp-file` without `access: "url"` (including legacy
   `x-ecp-file: true`); `url` / `url!` when `access` is `url`, so the graph shows a publish step
   is required before binding.
@@ -78,11 +154,14 @@ Path-opened executions use three host routes (09):
 
 ## Tests
 
-- Unit (Vitest + jsdom): manifest → graph mapping for every node kind and marker; run-event →
+- Unit (Vitest + jsdom): manifest → graph mapping for every node kind and marker, flow-line derivation (`flowEdges`: one case per rule), tree layout invariants; run-event →
   status mapping; input form generation from `accepts`.
 - Playwright (against a real host started in a temp `ECP_HOME` with `plugin-test` linked):
-  open by path (and from the `dir` file list); validation errors render and select nodes; fix the
-  file on disk → App updates within 1 s; edit a `$script.path` file → App re-validates; save
-  invalid JSON → last good graph stays with the load error shown, then recovers on the next
-  save; run → statuses update live and the result shows; runs list replays a past run;
-  unauthorised access (no token) shows a clear message.
+  open by path and from the `dir` list; validation issues render and select nodes; an external file
+  change updates the App within 1 s; editing a script commits `scripts` and re-validates; a file
+  that fails to parse keeps the last good graph and `ECP_EXECUTION_LOAD`, then recovers; run
+  statuses and result; runs list replays; unauthorised access. Menus (pane, edge, node, control node); every pattern example draws exactly its derived flow lines
+  and data branches; the if / else pattern with its join (screenshot); connect including a
+  refused incompatible drop and a branch to an `if` input; Delete of a branch or control node; wrap a
+  step in an `if` and edit its expression; change loop Kind; add a node in `else` from the control-node
+  menu; autosave with no Save button (`draft: true`); undo and redo where edits apply.

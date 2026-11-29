@@ -80,8 +80,8 @@ describe("error catalogue", () => {
     expect(MAX_LOOP_ITEMS).toBe(10000)
   })
 
-  it("catalogues ECP_LOOP_UNTYPED as validation", () => {
-    expect(catalogueEntry("ECP_LOOP_UNTYPED")).toEqual({
+  it("catalogues ECP_NODE_DETACHED as validation", () => {
+    expect(catalogueEntry("ECP_NODE_DETACHED")).toEqual({
       httpStatus: 422,
       exitCode: 2,
       kind: "validation",
@@ -287,12 +287,39 @@ describe("JSON Schemas", () => {
   })
 })
 
+describe("path draft operation input schemas", () => {
+  it("allows path, draft, scripts, and string ifVersion on commit", () => {
+    const commitValidate = ajv().compile(readJson(path.join(schemaDir, "commit.input.schema.json")) as object)
+    expect(
+      commitValidate({
+        type: "execution",
+        action: "update",
+        path: "/tmp/flow.ecp.json",
+        ifVersion: "abc123",
+        draft: true,
+        object: {},
+        scripts: { "a.js": "x" },
+      }),
+    ).toBe(true)
+    expect(commitValidate({ type: "execution", action: "create", path: "/tmp/x.ecp.json", object: {} })).toBe(false)
+  })
+
+  it("allows path, filter.dir, and include scripts on retrieve", () => {
+    const retrieveValidate = ajv().compile(readJson(path.join(schemaDir, "retrieve.input.schema.json")) as object)
+    expect(
+      retrieveValidate({ type: "execution", path: "/tmp/x.ecp.json", include: ["scripts"] }),
+    ).toBe(true)
+    expect(retrieveValidate({ type: "execution", filter: { dir: "/tmp" } })).toBe(true)
+    expect(retrieveValidate({ type: "config", scripts: true, include: ["scripts"] } as never)).toBe(false)
+  })
+})
+
 /** Fixtures excluded from bulk schema acceptance (tracked separately if any). */
 describe("loop node schema", () => {
   const validate = ajv().compile(readJson(path.join(schemaDir, "execution.base.schema.json")) as object)
   const base = { schema: EXECUTION_SCHEMA, version: EXECUTION_VERSION }
 
-  it("accepts while loop with expr and maxRounds", () => {
+  it("rejects while mode, stored end, into, and maxRounds", () => {
     expect(
       validate({
         ...base,
@@ -300,16 +327,17 @@ describe("loop node schema", () => {
           {
             type: "loop",
             id: "L",
-            expr: "(state) => true",
+            mode: "while",
             maxRounds: 3,
             steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
+            end: { input: { repeat: true } },
           },
         ],
       }),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it("accepts forEach loop with ref, collect as plain paths, and mode fields", () => {
+  it("accepts forEach without end or into", () => {
     expect(
       validate({
         ...base,
@@ -318,10 +346,8 @@ describe("loop node schema", () => {
             type: "loop",
             mode: "forEach",
             id: "items",
-            ref: "state.rows",
+            input: { items: { $ref: "state.rows" } },
             as: "row",
-            collect: "state.out",
-            into: "results",
             concurrency: 2,
             steps: [{ id: "echo", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
           },
@@ -330,7 +356,7 @@ describe("loop node schema", () => {
     ).toBe(true)
   })
 
-  it("accepts for loop with expr and as", () => {
+  it("accepts for loop with input.count and as", () => {
     expect(
       validate({
         ...base,
@@ -339,7 +365,7 @@ describe("loop node schema", () => {
             type: "loop",
             mode: "for",
             id: "count",
-            expr: "(state) => 3",
+            input: { count: 3 },
             as: "i",
             steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
           },
@@ -348,7 +374,7 @@ describe("loop node schema", () => {
     ).toBe(true)
   })
 
-  it("rejects both ref and expr on a loop", () => {
+  it("rejects a loop without mode", () => {
     expect(
       validate({
         ...base,
@@ -356,9 +382,6 @@ describe("loop node schema", () => {
           {
             type: "loop",
             id: "L",
-            ref: "state.flag",
-            expr: "(state) => true",
-            maxRounds: 1,
             steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
           },
         ],
@@ -366,16 +389,15 @@ describe("loop node schema", () => {
     ).toBe(false)
   })
 
-  it("rejects neither ref nor expr on a loop", () => {
+  it("rejects type branch", () => {
     expect(
       validate({
         ...base,
         steps: [
           {
-            type: "loop",
+            type: "branch",
             id: "L",
-            maxRounds: 1,
-            steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
+            branches: [{ steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }] }],
           },
         ],
       }),
@@ -391,30 +413,55 @@ describe("loop node schema", () => {
             type: "loop",
             mode: "forEach",
             id: "L",
-            ref: "state.rows",
+            input: { items: { $ref: "state.rows" } },
             as: "row",
-            collect: "state.out",
             into: "results",
             maxRounds: 1,
             steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
+            end: { input: { value: { $ref: "state.out" } } },
           },
         ],
       }),
     ).toBe(false)
   })
 
-  it("rejects collect on while mode", () => {
+  it("accepts a merge-port $ref list and rejects a list of one", () => {
     expect(
       validate({
         ...base,
         steps: [
           {
-            type: "loop",
-            id: "L",
-            expr: "(state) => true",
-            maxRounds: 1,
-            collect: "state.out",
-            steps: [{ id: "s", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }],
+            id: "read",
+            uses: "@executioncontrolprotocol/test.echo",
+            input: { value: { $ref: ["state.a", "state.b"] } },
+          },
+        ],
+      }),
+    ).toBe(true)
+    expect(
+      validate({
+        ...base,
+        steps: [
+          {
+            id: "read",
+            uses: "@executioncontrolprotocol/test.echo",
+            input: { value: { $ref: ["state.a"] } },
+          },
+        ],
+      }),
+    ).toBe(false)
+  })
+
+  it("rejects step expr gate", () => {
+    expect(
+      validate({
+        ...base,
+        steps: [
+          {
+            id: "gated",
+            uses: "@executioncontrolprotocol/test.echo",
+            expr: "true",
+            input: { value: "x" },
           },
         ],
       }),
@@ -489,6 +536,13 @@ describe("execution fixtures", () => {
     for (const name of readdirSync(validDir).filter((file) => file.endsWith(".ecp.json"))) {
       expect(validate(readJson(path.join(validDir, name))), name).toBe(true)
     }
+  })
+
+  it("accepts detached when non-empty and rejects an empty detached array", () => {
+    const withDetached = readJson(path.join(invalidDir, "detached.ecp.json"))
+    expect(validate(withDetached)).toBe(true)
+    expect(validate({ ...withDetached, detached: [] })).toBe(false)
+    expect(errorPaths(validate)).toContain("/detached")
   })
 
   it("rejects every schema-level invalid fixture at the expected path", () => {

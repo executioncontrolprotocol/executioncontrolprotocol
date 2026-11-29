@@ -15,12 +15,11 @@ import type {
   ValidationIssue,
 } from "@executioncontrolprotocol/protocol"
 import { DEFAULT_STEP_TIMEOUT_MS } from "../container/constants.js"
-import { HostSchemaSet, mapCapabilityInputIssues, mapStepOutputIssues } from "../validate/validate.js"
+import { detachedIssue, HostSchemaSet, mapCapabilityInputIssues, mapStepOutputIssues } from "../validate/validate.js"
 import { captureStepOutput, type CaptureOneDelegate } from "./capture-output.js"
 import { executeLoopItems, type LoopItemsRuntime } from "./run-loop-items.js"
 import { createPublishLedger, type PublishLedger } from "./publish.js"
-import { resolveStatePath, resolveStepScript, resolveValue, type ScriptReader } from "./resolve.js"
-import { MAX_ROUNDS_LIMIT } from "@executioncontrolprotocol/protocol"
+import { resolveStepScript, resolveValue, type ScriptReader } from "./resolve.js"
 
 /**
  * One line in an execute response.
@@ -89,7 +88,7 @@ export interface RunDependencies {
   defaultStepTimeoutMs?: number
   /** External cancel or interrupt signal. */
   signal?: AbortSignal
-  /** Resume cursor. Skip completed nodes and restore loop and branch state. */
+  /** Resume cursor. Skip completed nodes and restore loop and if choice state. */
   cursor?: RunCursor
   /** Run id used when writing to {@link RunDependencies.store}. */
   runId?: string
@@ -144,7 +143,6 @@ interface NodeLike {
   type?: string
   id: string
   uses?: string
-  expr?: string
   input?: unknown
   accepts?: Record<string, unknown>
   returns?: Record<string, unknown>
@@ -152,19 +150,19 @@ interface NodeLike {
   expression?: string
   as?: string
   mode?: string
-  ref?: string
   config?: string
   steps?: NodeLike[]
-  branches?: unknown
-  maxRounds?: number
+  then?: NodeLike[]
+  else?: NodeLike[]
+  paths?: NodeLike[][]
   maxConcurrency?: number
   /** When false, skip uniform output capture. Default true. */
   persist?: boolean
-  collect?: string
-  into?: string
   concurrency?: number
   onError?: "fail" | "continue"
 }
+
+type IfSelectReason = "true" | "false" | "throw" | "missing" | "non-boolean"
 
 interface Runtime {
   deps: RunDependencies
@@ -209,6 +207,23 @@ export function startExecution(
   input: Record<string, unknown>,
   deps: RunDependencies,
 ): ActiveRun {
+  if (Array.isArray(manifest.detached) && manifest.detached.length > 0) {
+    const error = detachedIssue(0, manifest.detached[0])
+    const outcome = Promise.resolve<RunOutcome>({
+      status: "failed",
+      result: {},
+      steps: [],
+      events: [],
+      records: [],
+      error,
+      state: { ...input },
+    })
+    return {
+      outcome,
+      cancel() {},
+      interrupt() {},
+    }
+  }
   const controller = new AbortController()
   if (deps.signal) {
     if (deps.signal.aborted) controller.abort()
@@ -227,7 +242,7 @@ export function startExecution(
       completed: [...(deps.cursor?.completed ?? [])],
       inProgress: deps.cursor?.inProgress,
       loops: { ...(deps.cursor?.loops ?? {}) },
-      branches: { ...(deps.cursor?.branches ?? {}) },
+      choices: { ...(deps.cursor?.choices ?? {}) },
       loopItems: { ...(deps.cursor?.loopItems ?? {}) },
     },
     completed: new Set(deps.cursor?.completed ?? []),
@@ -313,7 +328,7 @@ function finish(
       completed: [...runtime.completed],
       inProgress: runtime.cursor.inProgress,
       loops: { ...runtime.cursor.loops },
-      branches: { ...runtime.cursor.branches },
+      choices: { ...runtime.cursor.choices },
       loopItems: { ...runtime.cursor.loopItems },
     },
     state: redact(state, runtime.secrets) as Record<string, unknown>,
@@ -346,17 +361,10 @@ async function runNode(
 ): Promise<void> {
   if (runtime.completed.has(node.id) && runtime.cursor.inProgress !== node.id) return
   runtime.cursor.inProgress = node.id
-  if (node.type === "branch") {
-    await runBranch(node, state, runtime, emit, round, nodePointer)
+  if (node.type === "if") {
+    await runIf(node, state, runtime, emit, round, nodePointer)
   } else if (node.type === "loop") {
-    const loopMode = typeof node.mode === "string" ? node.mode : "while"
-    if (loopMode === "forEach") {
-      await runLoopItemsNode(node, state, runtime, emit, nodePointer)
-    } else if (loopMode === "for") {
-      await runLoopFor(node, state, runtime, emit, nodePointer)
-    } else {
-      await runLoopWhile(node, state, runtime, emit, nodePointer)
-    }
+    await runLoopNode(node, state, runtime, emit, nodePointer)
   } else if (node.type === "parallel") {
     await runParallel(node, state, runtime, emit, round, nodePointer)
   } else {
@@ -382,16 +390,6 @@ async function runStep(
     status: "completed",
     ...(round === undefined ? {} : { round }),
     ...(runtime.items?.length ? { items: [...runtime.items] } : {}),
-  }
-  if (node.expr) {
-    const gate = await runtime.deps.expression.evaluate(node.expr, state, "control")
-    if (gate !== true) {
-      summary.status = "skipped"
-      runtime.steps.push(summary)
-      emit("step.skip", { nodeId: node.id, round, ...stepItemFields(runtime) })
-      await persistStep(runtime, node, summary, {}, null, null)
-      return
-    }
   }
   runtime.steps.push(summary)
   const capability =
@@ -561,7 +559,7 @@ async function runStep(
   }
 }
 
-async function runBranch(
+async function runIf(
   node: NodeLike,
   state: Record<string, unknown>,
   runtime: Runtime,
@@ -569,151 +567,63 @@ async function runBranch(
   round: number | undefined,
   nodePointer: string,
 ): Promise<void> {
-  const arms = Array.isArray(node.branches) ? (node.branches as Array<{ expr?: string; steps?: NodeLike[] }>) : []
-  const restored = runtime.cursor.branches[node.id]
-  let selected: number | null = restored ?? null
+  const restored = runtime.cursor.choices[node.id]
+  let side: "then" | "else" | null = restored ?? null
   if (restored === undefined) {
-    for (let index = 0; index < arms.length; index += 1) {
-      const arm = arms[index]
-      if (!arm) continue
-      if (arm.expr === undefined) {
-        selected = index
-        break
-      }
-      const gate = await runtime.deps.expression.evaluate(arm.expr, state, "control")
-      if (gate === true) {
-        selected = index
-        break
-      }
-    }
+    const decided = await decideIfSide(node, state, runtime)
+    side = decided.side
+    if (side !== null) runtime.cursor.choices[node.id] = side
+    emit("if.select", { nodeId: node.id, side, reason: decided.reason })
   }
-  if (selected !== null) runtime.cursor.branches[node.id] = selected
-  emit("branch.select", { nodeId: node.id, arm: selected })
-  const chosen = selected === null ? undefined : arms[selected]
-  if (chosen?.steps) await runNodes(asNodes(chosen.steps as never), state, runtime, emit, round, `${nodePointer}/branches/${selected}/steps`)
+  if (side === null) return
+  const list = side === "then" ? node.then : node.else
+  await runNodes(asNodes(list ?? []), state, runtime, emit, round, `${nodePointer}/${side}`)
 }
 
-async function runLoopWhile(
+async function decideIfSide(
   node: NodeLike,
   state: Record<string, unknown>,
   runtime: Runtime,
-  emit: (type: RunEventType, data: Record<string, unknown>) => void,
-  nodePointer: string,
-): Promise<void> {
-  const maxRounds = node.maxRounds ?? 1
-  const resumeRound = runtime.deps.cursor?.loops[node.id]
-  const resumeNode = runtime.deps.cursor?.inProgress
-  let round = resumeRound ?? 0
-  while (round < maxRounds) {
-    if (runtime.controller.signal.aborted || runtime.interrupted) return
-    const gate = await evaluateLoopGate(node, state, runtime, nodePointer)
-    if (gate !== true) break
-    const isResumeRound = resumeRound !== undefined && round === resumeRound && Boolean(resumeNode)
-    if (!isResumeRound) {
-      for (const id of collectIds(node.steps ?? [])) {
-        runtime.completed.delete(id)
-      }
-    }
-    runtime.cursor.loops[node.id] = round
-    emit("loop.round", { nodeId: node.id, round })
-    await runNodes(node.steps ?? [], state, runtime, emit, round, `${nodePointer}/steps`)
-    round += 1
-  }
-  if (round >= maxRounds) emit("loop.exhausted", { nodeId: node.id, rounds: round })
-}
-
-async function runLoopFor(
-  node: NodeLike,
-  state: Record<string, unknown>,
-  runtime: Runtime,
-  emit: (type: RunEventType, data: Record<string, unknown>) => void,
-  nodePointer: string,
-): Promise<void> {
-  const asKey = node.as
-  if (!asKey) {
-    throw Object.assign(new Error("for loop requires as."), { code: "ECP_STEP_FAILED", path: nodePointer })
-  }
-  const resumeRound = runtime.deps.cursor?.loops[node.id]
-  // On resume the saved state still holds `as` from the interrupted iteration; it is this loop's own binding.
-  if (resumeRound === undefined && Object.prototype.hasOwnProperty.call(state, asKey)) {
-    throw Object.assign(new Error(`for loop binds ${asKey}, which already exists.`), {
-      code: "ECP_COMMIT_CONFLICT",
-      path: `${nodePointer}/as`,
-    })
-  }
-  const count = await resolveLoopCount(node, state, runtime, nodePointer)
-  const resumeNode = runtime.deps.cursor?.inProgress
-  let round = resumeRound ?? 0
+): Promise<{ side: "then" | "else" | null; reason: IfSelectReason; input?: Record<string, unknown> }> {
+  const hasElse = Array.isArray(node.else) && node.else.length > 0
+  let input: Record<string, unknown>
   try {
-    while (round < count) {
-      if (runtime.controller.signal.aborted || runtime.interrupted) return
-      const isResumeRound = resumeRound !== undefined && round === resumeRound && Boolean(resumeNode)
-      if (!isResumeRound) {
-        for (const id of collectIds(node.steps ?? [])) {
-          runtime.completed.delete(id)
-        }
-      }
-      state[asKey] = round
-      runtime.cursor.loops[node.id] = round
-      emit("loop.round", { nodeId: node.id, round })
-      await runNodes(node.steps ?? [], state, runtime, emit, round, `${nodePointer}/steps`)
-      round += 1
+    input = await resolveConditionInput(node, state, runtime)
+  } catch (error) {
+    const code = isRecord(error) && typeof error.code === "string" ? error.code : undefined
+    if (code === "ECP_REF_UNRESOLVED") {
+      return hasElse ? { side: "else", reason: "missing" } : { side: null, reason: "missing" }
     }
-  } finally {
-    delete state[asKey]
+    throw error
+  }
+  try {
+    const value = await evaluateConditionExpression(node, input, runtime)
+    if (value === true) return { side: "then", reason: "true", input }
+    const reason: IfSelectReason = value === false ? "false" : "non-boolean"
+    return { side: hasElse ? "else" : null, reason, input }
+  } catch {
+    return { side: hasElse ? "else" : null, reason: "throw", input }
   }
 }
 
-async function evaluateLoopGate(
+async function resolveConditionInput(
   node: NodeLike,
   state: Record<string, unknown>,
   runtime: Runtime,
-  nodePointer: string,
-): Promise<boolean> {
-  if (typeof node.ref === "string") {
-    const value = resolveStatePath(node.ref, state)
-    if (typeof value !== "boolean") {
-      throw Object.assign(new Error("Loop gate must be a boolean."), {
-        code: "ECP_TYPE_MISMATCH",
-        path: `${nodePointer}/ref`,
-      })
-    }
-    return value
-  }
-  if (typeof node.expr === "string") {
-    const gate = await runtime.deps.expression.evaluate(node.expr, state, "control")
-    return gate === true
-  }
-  throw Object.assign(new Error("Loop node is incomplete."), { code: "ECP_STEP_FAILED", path: nodePointer })
+): Promise<Record<string, unknown>> {
+  const raw = await resolveValue(node.input ?? {}, state, runtime.deps.expression, runtime.deps.readText, runtime.deps.executionDir)
+  return isRecord(raw) ? raw : {}
 }
 
-async function resolveLoopCount(
-  node: NodeLike,
-  state: Record<string, unknown>,
-  runtime: Runtime,
-  nodePointer: string,
-): Promise<number> {
-  let value: unknown
-  if (typeof node.ref === "string") {
-    value = resolveStatePath(node.ref, state)
-  } else if (typeof node.expr === "string") {
-    value = await runtime.deps.expression.evaluate(node.expr, state, "value")
-  } else {
-    throw Object.assign(new Error("Loop node is incomplete."), { code: "ECP_STEP_FAILED", path: nodePointer })
+async function evaluateConditionExpression(node: NodeLike, input: Record<string, unknown>, runtime: Runtime): Promise<unknown> {
+  if (typeof node.expression === "string") {
+    return runtime.deps.expression.evaluateExpression(node.expression, input)
   }
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw Object.assign(new Error("Loop count must be a non-negative integer."), {
-      code: "ECP_TYPE_MISMATCH",
-      path: nodePointer,
-    })
+  if (node.script !== undefined) {
+    const source = await resolveStepScript(node.script, runtime.deps.readText, runtime.deps.executionDir)
+    return runtime.deps.expression.evaluateScript(source, input)
   }
-  if (value > MAX_ROUNDS_LIMIT) {
-    throw Object.assign(new Error(`Loop count exceeds the limit of ${MAX_ROUNDS_LIMIT}.`), {
-      code: "ECP_LIMIT_EXCEEDED",
-      path: nodePointer,
-    })
-  }
-  return value
+  throw Object.assign(new Error("If node is incomplete."), { code: "ECP_STEP_FAILED" })
 }
 
 function collectIds(nodes: NodeLike[]): string[] {
@@ -721,11 +631,10 @@ function collectIds(nodes: NodeLike[]): string[] {
   for (const node of nodes) {
     ids.push(node.id)
     if (node.steps) ids.push(...collectIds(node.steps))
-    if (Array.isArray(node.branches)) {
-      for (const arm of node.branches) {
-        if (Array.isArray(arm)) ids.push(...collectIds(arm as NodeLike[]))
-        else if (isRecord(arm) && Array.isArray(arm.steps)) ids.push(...collectIds(arm.steps as NodeLike[]))
-      }
+    if (node.then) ids.push(...collectIds(node.then))
+    if (node.else) ids.push(...collectIds(node.else))
+    if (Array.isArray(node.paths)) {
+      for (const path of node.paths) ids.push(...collectIds(path))
     }
   }
   return ids
@@ -739,7 +648,7 @@ async function runParallel(
   round: number | undefined,
   nodePointer: string,
 ): Promise<void> {
-  const lines = Array.isArray(node.branches) ? (node.branches as NodeLike[][]) : []
+  const lines = Array.isArray(node.paths) ? node.paths : []
   const limit = node.maxConcurrency ?? runtime.deps.maxConcurrency ?? 4
   const local = new AbortController()
   const onParent = (): void => local.abort()
@@ -754,7 +663,7 @@ async function runParallel(
       if (!line || local.signal.aborted) return
       const child: Runtime = { ...runtime, controller: local }
       try {
-        await runNodes(asNodes(line as never), state, child, emit, round, `${nodePointer}/branches/${index}`)
+        await runNodes(asNodes(line as never), state, child, emit, round, `${nodePointer}/paths/${index}`)
       } catch (error) {
         if (!failure) {
           failure = error
@@ -768,13 +677,14 @@ async function runParallel(
   if (failure) throw failure
 }
 
-async function runLoopItemsNode(
+async function runLoopNode(
   node: NodeLike,
   state: Record<string, unknown>,
   runtime: Runtime,
   emit: (type: RunEventType, data: Record<string, unknown>) => void,
   nodePointer: string,
 ): Promise<void> {
+  const loopMode = node.mode === "for" ? "for" : "forEach"
   const itemsRuntime: LoopItemsRuntime = {
     runId: runtime.runId,
     loopItemsDepth: runtime.loopItemsDepth,
@@ -782,17 +692,30 @@ async function runLoopItemsNode(
     completed: runtime.completed,
     controller: runtime.controller,
     interrupted: runtime.interrupted,
-    cursor: { loopItems: runtime.cursor.loopItems ?? {} },
+    cursor: {
+      loopItems: runtime.cursor.loopItems ?? {},
+      loops: { ...runtime.cursor.loops },
+    },
     deps: {
       clock: runtime.deps.clock,
       expression: runtime.deps.expression,
       store: runtime.deps.store,
-      cursor: { loopItems: runtime.deps.cursor?.loopItems },
+      cursor: { loopItems: runtime.deps.cursor?.loopItems, loops: runtime.deps.cursor?.loops },
     },
   }
-  await executeLoopItems(node, state, itemsRuntime, emit, nodePointer, {
-    runBody: async (steps, itemState, itemRuntime, itemEmit, prefix) => {
+  itemsRuntime.deps.readText = runtime.deps.readText
+  itemsRuntime.deps.executionDir = runtime.deps.executionDir
+  await executeLoopItems({ ...node, mode: loopMode }, state, itemsRuntime, emit, nodePointer, {
+    runBody: async (steps, itemState, itemRuntime, itemEmit, prefix, round) => {
       const slice = itemRuntime as LoopItemsRuntime
+      const resumeNode = runtime.deps.cursor?.inProgress
+      const resumeRound = loopMode === "for" ? runtime.deps.cursor?.loops[node.id] : undefined
+      const isResumeRound = resumeRound !== undefined && round === resumeRound && Boolean(resumeNode)
+      if (!isResumeRound) {
+        for (const id of collectIds(steps as NodeLike[])) {
+          runtime.completed.delete(id)
+        }
+      }
       const child = Object.assign(slice as unknown as Runtime, {
         deps: { ...runtime.deps, cursor: undefined },
         secrets: runtime.secrets,
@@ -806,11 +729,12 @@ async function runLoopItemsNode(
         loopItemsDepth: slice.loopItemsDepth,
         items: slice.items,
       })
-      await runNodes(asNodes(steps), itemState, child, itemEmit, undefined, prefix)
+      await runNodes(asNodes(steps), itemState, child, itemEmit, loopMode === "for" ? round : undefined, prefix)
     },
     toIssue: (error) => toIssue(error, runtime.secrets, nodePointer),
   })
   runtime.cursor.loopItems = itemsRuntime.cursor.loopItems
+  if (itemsRuntime.cursor.loops) runtime.cursor.loops = itemsRuntime.cursor.loops
   if (!runtime.items?.length) await runtime.deps.store?.writeState(runtime.runId, redact(state, runtime.secrets))
 }
 

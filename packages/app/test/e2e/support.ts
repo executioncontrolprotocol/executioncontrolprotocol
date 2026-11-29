@@ -7,6 +7,7 @@ import { createLocalHost, generateHostToken, type LocalHost } from "@executionco
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..")
 const pluginTestRoot = path.join(repoRoot, "plugins/plugin-test")
+const pluginCoreRoot = path.join(repoRoot, "plugins/plugin-core")
 const appWebRoot = path.join(repoRoot, "packages/app/dist/web")
 
 /**
@@ -130,7 +131,7 @@ export async function startAppHarness(): Promise<AppE2eHarness> {
             id: "prepare",
             label: "Prepare both sides in parallel for the pipeline",
             maxConcurrency: 2,
-            branches: [
+            paths: [
               [
                 {
                   id: "left",
@@ -182,7 +183,7 @@ export async function startAppHarness(): Promise<AppE2eHarness> {
     mode: "server",
     port: 0,
     token,
-    extraPlugins: [pluginTestRoot],
+    extraPlugins: [pluginTestRoot, pluginCoreRoot],
     appRoot: appWebRoot,
   })
 
@@ -216,4 +217,73 @@ export function appUrl(
   if (params.id) search.set("id", params.id)
   if (params.dir) search.set("dir", params.dir)
   return `${baseUrl}/app/#${search.toString()}`
+}
+
+/**
+ * Click a branch (React Flow edge) on its line. A branch is a curve, so the centre of its bounding
+ * box isn't always on the line; this clicks the point halfway along the drawn path instead.
+ */
+export async function clickBranch(
+  page: import("@playwright/test").Page,
+  edge: import("@playwright/test").Locator,
+  options: { button?: "left" | "right" } = {},
+): Promise<void> {
+  // Branches can run side by side, so the middle of a branch can sit under a neighbour. Walk the
+  // path from its middle outwards and click the first point where this branch is the one under the pointer.
+  const point = await edge.evaluate((element) => {
+    const path = element.querySelector("path.react-flow__edge-interaction") ?? element.querySelector("path")
+    if (!(path instanceof SVGPathElement)) throw new Error("branch has no path")
+    const matrix = path.getScreenCTM()
+    if (!matrix) throw new Error("branch path has no screen transform")
+    const total = path.getTotalLength()
+    const toScreen = (length: number) => {
+      const local = path.getPointAtLength(length)
+      return { x: local.x * matrix.a + local.y * matrix.c + matrix.e, y: local.x * matrix.b + local.y * matrix.d + matrix.f }
+    }
+    const steps = 40
+    for (let step = 0; step <= steps; step += 1) {
+      const offset = (Math.ceil(step / 2) * (step % 2 === 0 ? 1 : -1) * total) / (steps * 1.25)
+      const candidate = toScreen(Math.min(total, Math.max(0, total / 2 + offset)))
+      const hit = document.elementFromPoint(candidate.x, candidate.y)?.closest(".react-flow__edge")
+      if (hit === element) return candidate
+    }
+    return toScreen(total / 2)
+  })
+  await page.mouse.click(point.x, point.y, { button: options.button ?? "left" })
+}
+
+/**
+ * Left-select a React Flow edge and wait until the workspace records `data-selected-edge`.
+ * @category App
+ */
+export async function selectFlowEdge(
+  page: import("@playwright/test").Page,
+  edgeId: string,
+): Promise<void> {
+  const { expect } = await import("@playwright/test")
+  const edge = page.locator(`.react-flow__edge[data-id="${edgeId}"]`)
+  await expect(edge).toBeAttached({ timeout: 15_000 })
+  await clickBranch(page, edge)
+  const deadline = Date.now() + 3_000
+  while (Date.now() < deadline) {
+    const selected = await page.getByTestId("workspace").getAttribute("data-selected-edge")
+    if (selected === edgeId) return
+    await page.waitForTimeout(80)
+  }
+  const point = await edge.evaluate((element) => {
+    const path =
+      element.querySelector("path.react-flow__edge-interaction") ??
+      element.querySelector("path.react-flow__edge-path") ??
+      element.querySelector("path")
+    if (!(path instanceof SVGPathElement)) return null
+    const matrix = path.getScreenCTM()
+    if (!matrix) return null
+    const local = path.getPointAtLength(path.getTotalLength() / 2)
+    return {
+      x: local.x * matrix.a + local.y * matrix.c + matrix.e,
+      y: local.x * matrix.b + local.y * matrix.d + matrix.f,
+    }
+  })
+  if (point) await page.mouse.click(point.x, point.y)
+  await expect(page.getByTestId("workspace")).toHaveAttribute("data-selected-edge", edgeId, { timeout: 10_000 })
 }
