@@ -18,17 +18,19 @@ import {
 import type { ExecutionManifest, ValidationIssue } from "@executioncontrolprotocol/protocol"
 import {
   appendEmptyParallelPath,
-  computeBranchRoutes,
   connectInputAndAttach,
   connectInputTarget,
   dataConnectionRefusal,
   deleteConnector,
   deleteStep,
-  detachedNodeIds,
+  FLOW_EDIT_DEFERRED,
+  ifSidesByNodeId,
   isDataHandle,
+  isFlowEdgeUntaken,
+  isFlowHandle,
+  isUntakenSide,
   isStructureHeaderSelection,
   isValidDataConnection,
-  placementAtFlowPoint,
   placementForConnectionOrigin,
   portOnDocument,
   removeStructure,
@@ -36,18 +38,10 @@ import {
   wrapSelectionIds,
   wrapSteps,
   CONNECTION_EDIT_INCOMPATIBLE,
-  resizeTunnelNodes,
-  applyMarkerSnap,
-  markerSnapHighlight,
-  reparentNodeAtPoint,
-  reparentDropTarget,
-  parseEndMarkerId,
   type AddStepPlacement,
+  type IfSideRef,
   type PositionOverrides,
   type ReactFlowDocument,
-  type ReactFlowEndData,
-  type ReactFlowTunnelData,
-  type ReactFlowNode,
   type ReactFlowPort,
   type ReactFlowStepData,
   type ReactFlowStepStatus,
@@ -59,14 +53,10 @@ import { findNodePlacement } from "../../graph/manifest-walk.js"
 import { openCanvasContextMenu } from "../lib/canvas-context-menu.js"
 import { CanvasMenu, type CanvasMenuState } from "./CanvasMenu.js"
 import { EcpDataEdge } from "./EcpDataEdge.js"
-import { EcpControlNode } from "./EcpControlNode.js"
+import { EcpFlowEdge } from "./EcpFlowEdge.js"
+import { EcpControlNode, type EcpControlNodeData } from "./EcpControlNode.js"
 import { EcpIoNode } from "./EcpIoNode.js"
 import { EdgeMenuContext, type EdgeMenuContextValue } from "./edge-menu-context.js"
-import { EcpEndNode } from "./EcpEndNode.js"
-import { EcpTunnelNode } from "./EcpTunnelNode.js"
-import { BranchRoutingContext } from "./branch-routing-context.js"
-import { RailVisualLayer } from "./RailVisualLayer.js"
-import type { EcpLoopNodeData } from "./EcpLoopNode.js"
 import { EcpStepNode, type EcpStepNodeData } from "./EcpStepNode.js"
 import { CanvasEditContext } from "./canvas-edit-context.js"
 import type { CapabilityOriginPort } from "./CapabilityMenu.js"
@@ -74,14 +64,11 @@ import type { CapabilityOriginPort } from "./CapabilityMenu.js"
 const nodeTypes = {
   "ecp-step": EcpStepNode,
   "ecp-io": EcpIoNode,
-  "ecp-tunnel": EcpTunnelNode,
   "ecp-loop": EcpControlNode,
   "ecp-if": EcpControlNode,
   "ecp-parallel": EcpControlNode,
-  "ecp-end": EcpEndNode,
-  "ecp-placeholder": () => null,
 }
-const edgeTypes = { "ecp-data": EcpDataEdge }
+const edgeTypes = { "ecp-data": EcpDataEdge, "ecp-flow": EcpFlowEdge }
 const EDGE_INTERACTION_WIDTH = 36
 const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1.2 }
 
@@ -153,8 +140,6 @@ export interface GraphCanvasProps {
   ) => void
   /** Persist drag stop positions to browser storage. */
   onPositionDragStop: (updates: PositionOverrides) => void
-  /** Drop position overrides after a structural drag (scope or reparent). */
-  onClearPositionOverrides?: (nodeIds: readonly string[]) => void
   /** Clear overrides and storage for this execution. */
   onAutoLayout: () => void
   /** Skip the next layout-driven fit (cursor-placed step). */
@@ -200,19 +185,6 @@ function connectedHandles(document: ReactFlowDocument): {
   return { targets, sources }
 }
 
-function ifSideByStepId(document: ReactFlowDocument): Map<string, { ifId: string; side: "then" | "else" }> {
-  const out = new Map<string, { ifId: string; side: "then" | "else" }>()
-  for (const node of document.nodes) {
-    if (node.type !== "ecp-tunnel") continue
-    const tunnel = node.data as ReactFlowTunnelData
-    if (tunnel.tunnelKind !== "then" && tunnel.tunnelKind !== "else") continue
-    for (const memberId of tunnel.memberNodeIds) {
-      out.set(memberId, { ifId: tunnel.structureId, side: tunnel.tunnelKind })
-    }
-  }
-  return out
-}
-
 function buildNodes(
   document: ReactFlowDocument,
   run: RunGraphState,
@@ -221,12 +193,11 @@ function buildNodes(
   selectedStepIds: readonly string[],
   readOnly: boolean,
   positionDragOnly: boolean,
-  scopeHighlightIds: ReadonlySet<string>,
+  ifSides: ReadonlyMap<string, readonly IfSideRef[]>,
 ): Node[] {
   const { targets, sources } = connectedHandles(document)
   const dataConnectable = !readOnly
   const nodeDraggable = !readOnly || positionDragOnly
-  const ifSides = ifSideByStepId(document)
   const choices = run.choices
   return document.nodes.map((node) => {
     const connected = {
@@ -238,11 +209,7 @@ function buildNodes(
       const runStep = run.steps[node.id]
       const issues = nodeErrors[node.id] ?? []
       let status = stepStatus(run, node.id)
-      const side = ifSides.get(node.id)
-      if (side && side.ifId in choices) {
-        const choice = choices[side.ifId]
-        if (choice !== null && choice !== side.side) status = "skipped"
-      }
+      if (isUntakenSide(ifSides.get(node.id), choices)) status = "skipped"
       const stepData = node.data as ReactFlowStepData
       const step: EcpStepNodeData = {
         ...stepData,
@@ -259,8 +226,8 @@ function buildNodes(
     } else if (node.type === "ecp-loop") {
       const loopRun = run.loopItems[node.id]
       const loopRound = run.loops[node.id]
-      const loopNode: EcpLoopNodeData = {
-        ...(node.data as EcpLoopNodeData),
+      const loopNode: EcpControlNodeData = {
+        ...(node.data as EcpControlNodeData),
         dataConnectable,
         ...connected,
         ...(loopRun ? { done: loopRun.done, count: loopRun.count } : {}),
@@ -278,80 +245,11 @@ function buildNodes(
     } else {
       data = { ...node.data, ...connected, dataConnectable }
     }
-    if (node.type === "ecp-tunnel") {
-      const tunnel = node.data as ReactFlowTunnelData
-      let dimmed = false
-      if ((tunnel.tunnelKind === "then" || tunnel.tunnelKind === "else") && tunnel.structureId in choices) {
-        const choice = choices[tunnel.structureId]
-        if (choice !== null && choice !== tunnel.tunnelKind) dimmed = true
-      }
-      return {
-        id: node.id,
-        type: node.type,
-        position: node.position,
-        data: { ...tunnel, dimmed } as unknown as Record<string, unknown>,
-        zIndex: node.zIndex ?? 0,
-        selectable: false,
-        draggable: false,
-        connectable: false,
-        deletable: false,
-        focusable: false,
-        className: dimmed ? "ecp-rf-tunnel--dimmed" : undefined,
-        ...(node.style?.width !== undefined
-          ? {
-              style: {
-                width: node.style.width,
-                height: node.style?.height,
-                pointerEvents: "none",
-              },
-            }
-          : {}),
-      }
-    }
-    if (node.type === "ecp-end") {
-      const endData = node.data as ReactFlowEndData
-      const loopRound = run.loops[endData.structureId]
-      let endDimmed = false
-      if (
-        endData.structureKind === "if" &&
-        (endData.side === "then" || endData.side === "else") &&
-        endData.structureId in choices
-      ) {
-        const choice = choices[endData.structureId]
-        if (choice !== null && choice !== endData.side) endDimmed = true
-      }
-      return {
-        id: node.id,
-        type: node.type,
-        position: node.position,
-        data: {
-          ...endData,
-          ...(loopRound ? { round: loopRound.round } : {}),
-          dimmed: endDimmed,
-        } as unknown as Record<string, unknown>,
-        zIndex: 1000,
-        selectable: false,
-        draggable: !readOnly,
-        connectable: false,
-        deletable: false,
-        focusable: false,
-        className: endDimmed ? "ecp-rf-node--dimmed" : undefined,
-        ...(node.style?.width !== undefined
-          ? { style: { width: node.style.width, height: node.style?.height } }
-          : {}),
-      }
-    }
-    const tunnelSide = ifSides.get(node.id)
-    const nodeDimmed =
-      tunnelSide &&
-      tunnelSide.ifId in choices &&
-      choices[tunnelSide.ifId] !== null &&
-      choices[tunnelSide.ifId] !== tunnelSide.side
+    const nodeDimmed = isUntakenSide(ifSides.get(node.id), choices)
     const stepSelected = node.type === "ecp-step" && selectedStepIds.includes(node.id)
     const structureSelected =
       selectedId === node.id &&
       (node.type === "ecp-loop" || node.type === "ecp-if" || node.type === "ecp-parallel")
-    const scopeHighlight = scopeHighlightIds.has(node.id)
     return {
       id: node.id,
       type: node.type,
@@ -362,36 +260,56 @@ function buildNodes(
       connectable: dataConnectable,
       deletable: false,
       draggable: nodeDraggable,
-      className: [
-        nodeDimmed ? "ecp-rf-node--dimmed" : "",
-        scopeHighlight ? "ecp-rf-node--scope-target" : "",
-      ]
-        .filter(Boolean)
-        .join(" ") || undefined,
-      ...(node.style?.width !== undefined ? { style: { width: node.style.width } } : {}),
+      className: nodeDimmed ? "ecp-rf-node--dimmed" : undefined,
+      ...(node.style?.width !== undefined ? { style: { width: node.style.width, height: node.style.height } } : {}),
     }
   })
 }
 
-function buildEdges(document: ReactFlowDocument, _run: RunGraphState, selectedEdge?: SelectedEdge): Edge[] {
+function buildEdges(
+  document: ReactFlowDocument,
+  run: RunGraphState,
+  ifSides: ReadonlyMap<string, readonly IfSideRef[]>,
+  selectedEdge?: SelectedEdge,
+): Edge[] {
   const edges: Edge[] = []
   for (const edge of document.edges) {
-    if (edge.data.kind !== "data" || !edge.sourceHandle || !edge.targetHandle) continue
-    const selected = edge.id === selectedEdge?.edgeId
-    edges.push({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      sourceHandle: edge.sourceHandle,
-      targetHandle: edge.targetHandle,
-      type: "ecp-data",
-      data: { ...edge.data },
-      className: `ecp-rf-edge--data${selected ? " ecp-rf-edge--selected" : ""}`,
-      interactionWidth: EDGE_INTERACTION_WIDTH,
-      zIndex: 500,
-      selectable: true,
-      selected,
-    })
+    if (edge.data.kind === "data") {
+      if (!edge.sourceHandle || !edge.targetHandle) continue
+      const selected = edge.id === selectedEdge?.edgeId
+      edges.push({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle,
+        targetHandle: edge.targetHandle,
+        type: "ecp-data",
+        data: { ...edge.data },
+        className: `ecp-rf-edge--data${selected ? " ecp-rf-edge--selected" : ""}`,
+        interactionWidth: EDGE_INTERACTION_WIDTH,
+        zIndex: 500,
+        selectable: true,
+        selected,
+      })
+      continue
+    }
+    if (edge.data.kind === "flow") {
+      const dimmed = isFlowEdgeUntaken(edge, ifSides, run.choices)
+      edges.push({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle,
+        targetHandle: edge.targetHandle,
+        type: "ecp-flow",
+        data: { ...edge.data },
+        className: `ecp-rf-edge--flow${dimmed ? " ecp-rf-edge--dimmed" : ""}`,
+        zIndex: 400,
+        selectable: false,
+        deletable: false,
+        focusable: false,
+      })
+    }
   }
   return edges
 }
@@ -406,11 +324,6 @@ function FocusNode({ focus }: { focus?: FocusRequest }) {
     return () => cancelAnimationFrame(frame)
   }, [fitView, focus])
   return null
-}
-
-/** Re-fit tunnels after nodes move so member bounds stay wrapped. */
-function applyTunnelBoundsToNodes(nodes: Node[]): Node[] {
-  return resizeTunnelNodes(nodes as unknown as ReactFlowNode[]) as unknown as Node[]
 }
 
 function CaptureFlowProjection() {
@@ -513,7 +426,6 @@ function GraphCanvasBody({
   onOpenCapabilityMenu,
   onMenuDismiss,
   onPositionDragStop,
-  onClearPositionOverrides,
   onAutoLayout,
   suppressNextFitRef,
   onUndo,
@@ -521,39 +433,12 @@ function GraphCanvasBody({
   undoDisabled,
   redoDisabled,
 }: GraphCanvasProps) {
-  const [scopeHighlightIds, setScopeHighlightIds] = useState<ReadonlySet<string>>(new Set())
-  const [dropTargetTestId, setDropTargetTestId] = useState<string | undefined>(undefined)
+  const ifSides = useMemo(() => ifSidesByNodeId(manifest), [manifest])
   const built = useMemo(
-    () =>
-      buildNodes(document, run, nodeErrors, selectedId, selectedStepIds, readOnly, positionDragOnly, scopeHighlightIds),
-    [document, run, nodeErrors, selectedId, selectedStepIds, readOnly, positionDragOnly, scopeHighlightIds],
+    () => buildNodes(document, run, nodeErrors, selectedId, selectedStepIds, readOnly, positionDragOnly, ifSides),
+    [document, run, nodeErrors, selectedId, selectedStepIds, readOnly, positionDragOnly, ifSides],
   )
-  const markerYById = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const node of built) {
-      if (node.type === "ecp-end") map.set(node.id, node.position.y)
-    }
-    return map
-  }, [built])
-  const edges = useMemo(() => buildEdges(document, run, selectedEdge), [document, run, selectedEdge])
-  const branchRoutes = useMemo(() => {
-    const dataEdges = document.edges.filter(
-      (edge) => edge.data.kind === "data" && edge.sourceHandle && edge.targetHandle,
-    )
-    return computeBranchRoutes({
-      roots: Array.isArray(manifest.steps) ? manifest.steps : [],
-      laidNodes: document.nodes,
-      edges: dataEdges.map((edge) => ({
-        id: edge.id,
-        source: edge.source,
-        sourceHandle: edge.sourceHandle!,
-        target: edge.target,
-        targetHandle: edge.targetHandle!,
-      })),
-      manifest,
-      detachedNodeIds: detachedNodeIds(manifest),
-    })
-  }, [document.edges, document.nodes, manifest])
+  const edges = useMemo(() => buildEdges(document, run, ifSides, selectedEdge), [document, run, ifSides, selectedEdge])
   const [menu, setMenu] = useState<CanvasMenuState | undefined>(undefined)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | undefined>(undefined)
   const screenToFlowRef = useRef<
@@ -574,86 +459,24 @@ function GraphCanvasBody({
         if (dragPos) next = { ...next, position: dragPos, dragging: true }
         return next
       })
-      return dragging.size > 0 ? applyTunnelBoundsToNodes(merged) : merged
+      return merged
     })
   }, [built])
 
-  const onNodesChange = useCallback(
-    (changes: NodeChange[]) => {
-      const kept = changes
-        .filter((change) => change.type === "dimensions" || change.type === "position")
-        .map((change) => {
-          if (change.type !== "position" || !change.position) return change
-          if (!parseEndMarkerId(change.id)) return change
-          const baseY = markerYById.get(change.id)
-          if (baseY === undefined) return change
-          return { ...change, position: { x: change.position.x, y: baseY } }
-        })
-      if (kept.length === 0) return
-      setNodes((current) => {
-        const next = applyNodeChanges(kept, current)
-        if (kept.some((change) => change.type === "position")) return applyTunnelBoundsToNodes(next)
-        return next
-      })
-    },
-    [markerYById],
-  )
-
-  const onNodeDrag = useCallback(
-    (_event: MouseEvent | TouchEvent, node: Node) => {
-      if (readOnly) return
-      if (node.type === "ecp-end") {
-        const highlighted = markerSnapHighlight(manifest, node.id, node.position.x, document)
-        setScopeHighlightIds(new Set(highlighted))
-        setDropTargetTestId(undefined)
-        return
-      }
-      if (node.type === "ecp-tunnel") return
-      const target = reparentDropTarget(manifest, document, node.position)
-      setDropTargetTestId(target?.testId)
-      setScopeHighlightIds(new Set())
-    },
-    [document, manifest, readOnly],
-  )
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    const kept = changes.filter((change) => change.type === "dimensions" || change.type === "position")
+    if (kept.length === 0) return
+    setNodes((current) => applyNodeChanges(kept, current))
+  }, [])
 
   const onNodeDragStop = useCallback(
     (_event: MouseEvent | TouchEvent, _node: Node, dragged: Node[]) => {
-      setScopeHighlightIds(new Set())
-      setDropTargetTestId(undefined)
+      if (readOnly && !positionDragOnly) return
       const updates: PositionOverrides = {}
-      const clearedIds: string[] = []
-      if (readOnly && positionDragOnly) {
-        for (const node of dragged) {
-          if (node.type === "ecp-tunnel" || node.type === "ecp-end") continue
-          updates[node.id] = { x: node.position.x, y: node.position.y }
-        }
-        if (Object.keys(updates).length > 0) onPositionDragStop(updates)
-        return
-      }
-      if (readOnly) return
-      for (const node of dragged) {
-        if (node.type === "ecp-tunnel") continue
-        if (node.type === "ecp-end") {
-          const edit = applyMarkerSnap(manifest, node.id, node.position.x, document)
-          if (edit.ok) {
-            void applyEdit(() => edit).then((ok) => {
-              if (ok) onClearPositionOverrides?.(markerSnapHighlight(manifest, node.id, node.position.x, document))
-            })
-          }
-          continue
-        }
-        const edit = reparentNodeAtPoint(manifest, document, node.id, node.position)
-        if (edit.ok) {
-          clearedIds.push(node.id)
-          void applyEdit(() => edit)
-          continue
-        }
-        updates[node.id] = { x: node.position.x, y: node.position.y }
-      }
-      if (clearedIds.length > 0) onClearPositionOverrides?.(clearedIds)
+      for (const node of dragged) updates[node.id] = { x: node.position.x, y: node.position.y }
       if (Object.keys(updates).length > 0) onPositionDragStop(updates)
     },
-    [applyEdit, document, manifest, onClearPositionOverrides, onPositionDragStop, positionDragOnly, readOnly],
+    [onPositionDragStop, positionDragOnly, readOnly],
   )
 
   const closeMenu = useCallback(() => setMenu(undefined), [])
@@ -684,6 +507,8 @@ function GraphCanvasBody({
       if (readOnly) return false
       const c = connection as Connection
       if (!c.source || !c.target) return false
+      // Flow lines are derived from the manifest tree; drawing one is refused until flow editing exists.
+      if (isFlowHandle(c.sourceHandle) || isFlowHandle(c.targetHandle)) return false
       return isValidDataConnection(manifest, document, c)
     },
     [document, manifest, readOnly],
@@ -696,6 +521,11 @@ function GraphCanvasBody({
       const fromHandle = state.fromHandle
       const fromNode = state.fromNode
       if (!fromHandle || !fromNode) return
+      if (isFlowHandle(fromHandle.id)) {
+        // Dropping a flow connection edits nothing; only a drop on another node reports why.
+        if (state.toNode != null) void applyEdit(() => ({ ok: false, reason: FLOW_EDIT_DEFERRED }))
+        return
+      }
       if (!isDataHandle(fromHandle.id)) return
 
       if (state.toNode != null && state.isValid === false) {
@@ -735,7 +565,6 @@ function GraphCanvasBody({
 
   return (
     <EdgeMenuContext.Provider value={edgeMenu}>
-    <BranchRoutingContext.Provider value={branchRoutes}>
     <FlowProjectionRefContext.Provider value={screenToFlowRef}>
     <CanvasEditContext.Provider value={canvasEdit}>
     <ReactFlow
@@ -744,7 +573,6 @@ function GraphCanvasBody({
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
-      onNodeDrag={onNodeDrag}
       onNodeDragStop={onNodeDragStop}
       onMove={(event) => {
         // Only a pan / zoom the user makes closes menus; programmatic moves (fit view after a load or an edit) have no
@@ -772,10 +600,6 @@ function GraphCanvasBody({
         }
       }}
       onNodeContextMenu={(event, node) => {
-        if (node.type === "ecp-end") {
-          event.preventDefault()
-          return
-        }
         if (node.type === "ecp-io") {
           openCanvasContextMenu({ kind: "io" }, event)
           return
@@ -784,9 +608,12 @@ function GraphCanvasBody({
           setMenu({ kind: "node", nodeId: node.id, clientX: event.clientX, clientY: event.clientY })
         }
       }}
-      onEdgeMouseEnter={(_, edge) => setHoveredEdgeId(edge.id)}
+      onEdgeMouseEnter={(_, edge) => {
+        if (edge.type === "ecp-data") setHoveredEdgeId(edge.id)
+      }}
       onEdgeMouseLeave={() => setHoveredEdgeId(undefined)}
       onEdgeContextMenu={(event, edge) => {
+        if (edge.type !== "ecp-data") return
         if (openCanvasContextMenu({ kind: "edge" }, event) === "edge") {
           setMenu({
             kind: "edge",
@@ -804,10 +631,11 @@ function GraphCanvasBody({
         const project = screenToFlowRef.current
         if (!project || readOnly || !onOpenCapabilityMenu) return
         const flow = project({ x: event.clientX, y: event.clientY })
-        const placement = placementAtFlowPoint(manifest, document, flow) ?? topLevelPlacement(manifest, selectedId)
+        const placement = topLevelPlacement(manifest, selectedId)
         onOpenCapabilityMenu(event.clientX, event.clientY, placement, undefined, undefined, flow)
       }}
       onEdgeClick={(_, edge) => {
+        if (edge.type !== "ecp-data") return
         onSelect(undefined)
         onSelectSteps([])
         onSelectEdge({ edgeId: edge.id })
@@ -830,12 +658,6 @@ function GraphCanvasBody({
       colorMode="dark"
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--color-surface-container-highest)" />
-      <RailVisualLayer
-        manifest={manifest}
-        nodes={nodes as unknown as ReactFlowNode[]}
-        run={run}
-        highlightBandTestId={dropTargetTestId}
-      />
       <Controls showInteractive={false}>
         <ControlButton
           onClick={onUndo}
@@ -929,7 +751,6 @@ function GraphCanvasBody({
         }}
       />
     ) : null}
-    </BranchRoutingContext.Provider>
     </EdgeMenuContext.Provider>
   )
 }

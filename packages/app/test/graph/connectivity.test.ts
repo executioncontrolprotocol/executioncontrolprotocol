@@ -73,10 +73,6 @@ function inputPortIds(manifest: ExecutionManifest): Map<string, string[]> {
   const doc = executionToReactFlow(manifest)
   const out = new Map<string, string[]>()
   for (const node of doc.nodes) {
-    if (node.type === "ecp-end") {
-      out.set(node.id, [])
-      continue
-    }
     if (node.type === "ecp-step" || node.type === "ecp-if" || node.type === "ecp-parallel" || node.type === "ecp-loop") {
       const data = node.data as { inputs: Array<{ id: string }> }
       out.set(node.id, data.inputs.map((port) => port.id))
@@ -142,7 +138,7 @@ function assertC1(manifest: ExecutionManifest, doc: ReactFlowDocument, file: str
 
   const outputPortIds = new Map<string, string[]>()
   for (const node of doc.nodes) {
-    if (node.type === "ecp-step" || node.type === "ecp-if" || node.type === "ecp-parallel" || node.type === "ecp-loop" || node.type === "ecp-end" || node.type === "ecp-io") {
+    if (node.type === "ecp-step" || node.type === "ecp-if" || node.type === "ecp-parallel" || node.type === "ecp-loop" || node.type === "ecp-io") {
       const data = node.data as { outputs?: Array<{ id: string }> }
       if (data.outputs) outputPortIds.set(node.id, data.outputs.map((port) => port.id))
     }
@@ -320,8 +316,8 @@ describe("connectivity focused cases", () => {
     expect(edge?.sourceHandle).toBe("output")
   })
 
-  it.each(manifestPaths)("%s publishes data edges only", (file) => {
+  it.each(manifestPaths)("%s publishes data and flow edges only", (file) => {
     const doc = executionToReactFlow(loadManifest(file))
-    expect(doc.edges.every((edge) => edge.data.kind === "data" || edge.data.kind === "layout-control")).toBe(true)
+    expect(doc.edges.every((edge) => edge.data.kind === "data" || edge.data.kind === "flow")).toBe(true)
   })
 })

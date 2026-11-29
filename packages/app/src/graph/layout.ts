@@ -1,14 +1,10 @@
-import type { ReactFlowLoopItemsData, ReactFlowIoData, ReactFlowStepData } from "./types.js"
-
-/** Height of synthetic structure `end` nodes in layout estimates. */
-const STRUCTURE_END_HEIGHT = 32
+import { nodeBodyMetrics } from "./node-body-metrics.js"
+import type { ReactFlowNode } from "./types.js"
 
 /** Default React Flow node width (pixels) used by the layout. @category App */
 export const DEFAULT_NODE_WIDTH = 260
 /** Default node height (pixels) when a node has none. @category App */
 export const DEFAULT_NODE_HEIGHT = 160
-const PORT_ROW_ESTIMATE = 18
-const HEADER_ESTIMATE = 72
 
 /** Padding around parallel path frames (pixels). */
 export const FRAME_PADDING = { x: 20, y: 16, label: 28 }
@@ -73,21 +69,8 @@ export function unionRect(a: FrameRect, b: FrameRect): FrameRect {
 }
 
 function estimateNodeHeight(node: BoundsNode, fallback: number): number {
-  if (node.type === "ecp-end") return STRUCTURE_END_HEIGHT
-  if (node.type === "ecp-placeholder") return 1
-  if (node.type === "ecp-tunnel") return fallback
-  const data = node.data as
-    | ReactFlowStepData
-    | ReactFlowIoData
-    | ReactFlowLoopItemsData
-    | { inputs: unknown[]; outputs: unknown[] }
-    | undefined
-  if (!data || !("inputs" in data) || !("outputs" in data)) return fallback
-  const rows =
-    node.type === "ecp-step" || node.type === "ecp-loop"
-      ? Math.max(data.inputs.length, 1) + Math.max(data.outputs.length, 1)
-      : Math.max(data.inputs.length + data.outputs.length, 1)
-  return Math.max(fallback, HEADER_ESTIMATE + rows * PORT_ROW_ESTIMATE)
+  if (node.type === undefined || node.data === undefined) return fallback
+  return Math.max(fallback, nodeBodyMetrics({ type: node.type as ReactFlowNode["type"], data: node.data as ReactFlowNode["data"] }).height)
 }
 
 /**

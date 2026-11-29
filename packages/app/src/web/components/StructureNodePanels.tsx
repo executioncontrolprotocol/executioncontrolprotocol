@@ -1,8 +1,7 @@
 import type { ReactNode } from "react"
-import { CornerDownLeft, GitBranch, Split } from "lucide-react"
+import { GitBranch, Split } from "lucide-react"
 import type {
   AddStepPlacement,
-  ReactFlowEndData,
   ReactFlowIfData,
   ReactFlowNode,
   ReactFlowParallelData,
@@ -10,7 +9,6 @@ import type {
 import type { IfNode, Node, ParallelNode, ValidationIssue } from "@executioncontrolprotocol/protocol"
 import {
   conditionForm,
-  parseEndMarkerId,
   setIfAccepts,
   setIfConditionForm,
   setIfConditionText,
@@ -207,26 +205,3 @@ export function ParallelPanel(props: StructurePanelProps) {
   )
 }
 
-/**
- * Panel for a selected control node `end` (drawn only; nothing is stored on the loop).
- * @category App
- */
-export function EndPanel(props: StructurePanelProps) {
-  const { node, issues } = props
-  const data = node.data as ReactFlowEndData
-  const structureId = parseEndMarkerId(node.id)?.structureId ?? data.structureId
-  return (
-    <section data-testid="node-panel" data-node-id={node.id} data-node-kind="end" className="space-y-4">
-      <PanelHeader
-        icon={<CornerDownLeft className="h-4 w-4 text-primary" aria-hidden="true" />}
-        title="End"
-        subtitle={`${data.label}: tunnel closes here (drawn only).`}
-      />
-      <div className="space-y-1.5">
-        <KeyedValue label="Kind">end {data.structureKind}</KeyedValue>
-        <KeyedValue label="Structure">{structureId}</KeyedValue>
-      </div>
-      <IssueList issues={issues} />
-    </section>
-  )
-}

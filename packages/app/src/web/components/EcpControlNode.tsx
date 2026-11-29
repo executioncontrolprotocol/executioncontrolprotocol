@@ -1,119 +1,147 @@
 import type { NodeProps } from "@xyflow/react"
-import { GitBranch, Repeat, Split } from "lucide-react"
-import type { ReactFlowControlData } from "../../graph/index.js"
-import { IF_ELSE_HANDLE, IF_THEN_HANDLE, PARALLEL_PATH_HANDLE_PREFIX } from "../../graph/types.js"
-import { DragInputPort, DragOutputPort } from "./drag-port.js"
+import type { ReactFlowControlData, ReactFlowNode } from "../../graph/index.js"
+import { DataSection, FlowSection, NodeCard, NodeHeader } from "./node-body.js"
 
-interface EcpControlNodeData extends ReactFlowControlData {
+/**
+ * Data for {@link EcpControlNode}: the encoded control node plus run overlays.
+ * @category App
+ */
+export interface EcpControlNodeData extends ReactFlowControlData {
+  /** When true, flow and data ports accept connection gestures. */
   dataConnectable?: boolean
+  /** Input port ids with an incoming data edge. */
   connectedTargetHandles?: string[]
+  /** Output port ids with an outgoing data edge. */
   connectedSourceHandles?: string[]
   /** Taken side from `if.select` during a run overlay (`null` = neither). */
   choiceSide?: "then" | "else" | null
+  /** Items finished so far (`for each`). */
   done?: number
+  /** Item count (`for each`). */
   count?: number
+  /** Current round (`for`, 0-based). */
   round?: number
 }
 
-function kindLabel(kind: ReactFlowControlData["controlKind"]): string {
-  if (kind === "if") return "if"
-  if (kind === "forEach") return "for each"
-  if (kind === "for") return "for"
-  return "parallel"
+const KIND_GLYPH: Record<ReactFlowControlData["controlKind"], string> = {
+  if: "\u2442",
+  forEach: "\u21BB",
+  for: "\u21BB",
+  parallel: "\u21C9",
 }
 
-function KindIcon({ kind }: { kind: ReactFlowControlData["controlKind"] }) {
-  if (kind === "if") return <GitBranch className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-  if (kind === "parallel") return <Split className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-  return <Repeat className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+const KIND_CAPABILITY: Record<ReactFlowControlData["controlKind"], string> = {
+  if: "core \u00B7 if",
+  forEach: "core \u00B7 for each",
+  for: "core \u00B7 for",
+  parallel: "core \u00B7 parallel",
 }
 
-function outputHandleClass(controlKind: ReactFlowControlData["controlKind"], portId: string): string {
-  if (controlKind === "if") {
-    if (portId === IF_THEN_HANDLE) return "ecp-rf-handle--tunnel-then"
-    if (portId === IF_ELSE_HANDLE) return "ecp-rf-handle--tunnel-else"
-  }
-  if (controlKind === "parallel" && portId.startsWith(PARALLEL_PATH_HANDLE_PREFIX)) {
-    return "ecp-rf-handle--tunnel-path"
-  }
-  return ""
+const NODE_TYPE: Record<ReactFlowControlData["controlKind"], ReactFlowNode["type"]> = {
+  if: "ecp-if",
+  forEach: "ecp-loop",
+  for: "ecp-loop",
+  parallel: "ecp-parallel",
 }
 
 /**
- * Unified view-only React Flow node for `if`, `loop`, and `parallel` control nodes.
+ * The definition line of a control node: `if` condition, `for each` settings, `parallel` max concurrency (only
+ * when set). A `for` loop has none.
+ * @category App
+ */
+export function controlDefinition(node: ReactFlowControlData): string | undefined {
+  if (node.controlKind === "if") {
+    if (node.expression) return node.expression
+    if (node.script !== undefined) return `script: ${node.script.trim().split("\n")[0] ?? ""}`
+    return undefined
+  }
+  if (node.controlKind === "forEach") {
+    const onError = node.onError === "continue" ? "continue" : "stop"
+    return `concurrency ${node.concurrency ?? 1} \u00B7 on error: ${onError}`
+  }
+  if (node.controlKind === "parallel" && node.maxConcurrency !== undefined) {
+    return `max concurrency ${node.maxConcurrency}`
+  }
+  return undefined
+}
+
+/**
+ * Unified React Flow node for `if`, `loop`, and `parallel`: title with kind glyph, `core · <kind>`, definition,
+ * FLOW (`do` and the outs), DATA (none for `parallel`).
  * @category App
  */
 export function EcpControlNode({ id, data, selected }: NodeProps) {
   const node = data as unknown as EcpControlNodeData
   const targets = new Set(node.connectedTargetHandles ?? [])
   const sources = new Set(node.connectedSourceHandles ?? [])
-  const dataConnectable = node.dataConnectable ?? false
-  const truncatedExpression =
-    node.expression && node.expression.length > 48 ? `${node.expression.slice(0, 45)}…` : node.expression
-
+  const connectable = node.dataConnectable ?? false
+  const isLoop = node.controlKind === "for" || node.controlKind === "forEach"
   const legacyTestId =
     node.controlKind === "if" ? `ecp-if-${id}` : node.controlKind === "parallel" ? `ecp-parallel-${id}` : `ecp-loop-${id}`
+  const flowNode = { type: NODE_TYPE[node.controlKind], data: node }
+  const hasChips = node.detached || node.round !== undefined || (node.controlKind === "forEach" && node.count !== undefined)
 
   return (
-    <div
-      data-testid={legacyTestId}
-      data-selected={selected ? "true" : "false"}
-      data-control-kind={node.controlKind}
-      data-choice-side={node.choiceSide ?? ""}
+    <NodeCard
+      node={flowNode}
+      tone={isLoop ? "loop" : "control"}
       className={[
-        "ecp-rf-node min-w-[200px] rounded-lg border bg-surface-container px-3 py-2 shadow-sm",
-        node.controlKind === "for" || node.controlKind === "forEach"
-          ? "ecp-rf-control--loop border-[#a371f7]"
-          : node.controlKind === "parallel"
-            ? "ecp-rf-control--parallel border-[#58a6ff]"
-            : "border-outline-variant",
+        "ecp-rf-node",
+        isLoop ? "ecp-rf-control--loop" : node.controlKind === "parallel" ? "ecp-rf-control--parallel" : "",
         selected ? "ecp-rf-node--selected" : "",
         node.detached ? "ecp-rf-node--detached" : "",
         node.choiceSide === "then" ? "ecp-rf-if--then" : "",
         node.choiceSide === "else" ? "ecp-rf-if--else" : "",
         node.choiceSide === null ? "ecp-rf-if--none" : "",
-      ].join(" ")}
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-testid={legacyTestId}
+      data-selected={selected ? "true" : "false"}
+      data-control-kind={node.controlKind}
+      data-choice-side={node.choiceSide ?? ""}
     >
-      {node.detached ? (
-        <span className="ecp-rf-detached-badge" data-testid={`ecp-detached-${id}`}>
-          disconnected
-        </span>
-      ) : null}
-      <div className="mb-1 font-mono text-[9px] uppercase text-on-surface-variant">Kind: {kindLabel(node.controlKind)}</div>
-      <div className="mb-2 flex items-center gap-1 font-display text-[11px] font-semibold text-on-surface">
-        <KindIcon kind={node.controlKind} />
-        {node.label}
-      </div>
-      {node.controlKind === "if" && truncatedExpression ? (
-        <p className="mb-2 truncate font-mono text-[10px] text-on-surface-variant" title={node.expression}>
-          {truncatedExpression}
-        </p>
-      ) : null}
-      {node.controlKind === "forEach" && node.count !== undefined ? (
-        <div className="mb-1 font-mono text-[9px] text-on-surface-variant" data-testid="ecp-loop-progress">
-          {node.done ?? 0} / {node.count}
-        </div>
-      ) : null}
-      {node.round !== undefined ? (
-        <div className="mb-1 font-mono text-[9px] text-on-surface-variant" data-testid="ecp-loop-round">
-          round {node.round + 1}
-        </div>
-      ) : null}
-      <div className="mt-2 space-y-1">
-        {node.inputs.map((port) => (
-          <DragInputPort nodeId={id} key={port.id} port={port} connected={targets.has(port.id)} connectable={dataConnectable} />
-        ))}
-        {node.outputs.map((port) => (
-          <DragOutputPort
-            nodeId={id}
-            key={port.id}
-            port={port}
-            connected={sources.has(port.id)}
-            connectable={dataConnectable}
-            handleClassName={outputHandleClass(node.controlKind, port.id)}
-          />
-        ))}
-      </div>
-    </div>
+      <NodeHeader
+        title={
+          <>
+            <span className="ecp-control-glyph">{KIND_GLYPH[node.controlKind]}</span> {node.label}
+          </>
+        }
+        titleTooltip={node.label}
+        capability={KIND_CAPABILITY[node.controlKind]}
+        capabilityTone={isLoop ? "loop" : "default"}
+        definition={controlDefinition(node)}
+        chips={
+          hasChips ? (
+            <>
+              {node.controlKind === "forEach" && node.count !== undefined ? (
+                <span className="ecp-node-chip" data-testid="ecp-loop-progress">
+                  {node.done ?? 0} / {node.count}
+                </span>
+              ) : null}
+              {node.round !== undefined ? (
+                <span className="ecp-node-chip" data-testid="ecp-loop-round">
+                  round {node.round + 1}
+                </span>
+              ) : null}
+              {node.detached ? (
+                <span className="ecp-rf-detached-badge" data-testid={`ecp-detached-${id}`}>
+                  disconnected
+                </span>
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
+      <FlowSection nodeId={id} node={flowNode} join={node.flowJoinTarget === true} connectable={connectable} />
+      <DataSection
+        nodeId={id}
+        inputs={node.inputs}
+        outputs={node.outputs}
+        connectable={connectable}
+        targets={targets}
+        sources={sources}
+      />
+    </NodeCard>
   )
 }

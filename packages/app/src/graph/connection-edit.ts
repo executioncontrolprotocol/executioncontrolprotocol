@@ -1,6 +1,7 @@
 import type { ExecutionManifest, IfNode, LoopNode, Node, ParallelNode, StepNode } from "@executioncontrolprotocol/protocol"
 import { EXECUTION_ACCEPTS_NODE_ID, EXECUTION_RETURNS_NODE_ID } from "./io-from-schema.js"
 import { OUTPUT_HANDLE_ID, longestMatchingPortId } from "./extract-data-edges.js"
+import { FLOW_EDIT_DEFERRED } from "./flow-handles.js"
 import {
   addCapabilityStep,
   placementForConnectionOrigin,
@@ -30,16 +31,12 @@ import { typeLabelFromSchema, valueSchemaFromJsonSchemaProp } from "./value-sche
 import type { ReactFlowPort } from "./types.js"
 import {
   EMPTY_INPUT_PORT_ID,
-  LOOP_COLLECT_HANDLE,
   LOOP_COUNT_HANDLE,
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
-  LOOP_REF_HANDLE,
-  loopIdFromEndMarker,
-  parseEndMarkerId,
 } from "./types.js"
-import type { ReactFlowDataEdgeData, ReactFlowEdge } from "./types.js"
+import type { ReactFlowEdge } from "./types.js"
 import { isRefMarker, isScriptMarker, isStateMarker, refPathFromValue, refPathsFromValue } from "./markers.js"
 import {
   cleanNodes,
@@ -159,17 +156,16 @@ function setInputAtPath(input: Record<string, unknown>, inputPath: string, value
   return true
 }
 
-/** A node whose `input` can hold a branch: a step, `if`, `parallel`, loop (driver) or a loop's `end` (`end:<loopId>`). */
+/** A node whose `input` can hold a branch: a step, `if`, `parallel` or loop (driver). */
 interface InputTarget {
-  /** Object whose `input` is read and written (the node, or the loop's `end`). */
+  /** Object whose `input` is read and written. */
   holder: { input?: Record<string, unknown> }
-  kind: "step" | "if" | "parallel" | "loop" | "end"
-  /** The loop, for `loop` and `end` targets. */
+  kind: "step" | "if" | "parallel" | "loop"
+  /** The loop, for `loop` targets. */
   loop?: LoopNode
 }
 
 function resolveInputTarget(draft: ExecutionManifest, nodeId: string): InputTarget | undefined {
-  if (parseEndMarkerId(nodeId)) return undefined
   const hit = findNodePlacement(draft.steps, nodeId)
   if (!hit) return undefined
   const node = hit.node
@@ -181,7 +177,7 @@ function resolveInputTarget(draft: ExecutionManifest, nodeId: string): InputTarg
 
 /**
  * Remove an input binding (`$ref`, `$state`, or one `$script.params` entry) from a step, `if`, `parallel`, loop driver
- * or loop `end` (`end:<loopId>`). The input becomes unbound; validation reports it when required.
+ * or loop driver. The input becomes unbound; validation reports it when required.
  * @category App
  */
 export function disconnectInput(
@@ -341,15 +337,15 @@ export function connectorDeletePreview(
 
 /**
  * Apply a canvas Delete action for the selected branch: remove the `$ref` from the target node's `input`. The target
- * may be a step, `if`, `parallel`, loop (driver) or loop `end`.
+ * may be a step, `if`, `parallel` or loop (driver). Flow lines are derived from the tree and are refused.
  * @category App
  */
 export function deleteConnector(
   manifest: ExecutionManifest,
   edge: ReactFlowEdge,
 ): StructureEditResult {
-  if (edge.data.kind !== "data") return { ok: false, reason: CONNECTION_EDIT_NOT_BINDING }
-  const data = edge.data as ReactFlowDataEdgeData
+  if (edge.data.kind === "flow") return { ok: false, reason: FLOW_EDIT_DEFERRED }
+  const data = edge.data
   if (edge.target === EXECUTION_RETURNS_NODE_ID || !data.bindingPath) {
     return { ok: false, reason: CONNECTION_EDIT_NOT_BINDING }
   }
@@ -443,49 +439,16 @@ function resolveSourceStep(manifest: ExecutionManifest, sourceNodeId: string): S
   return hit ? (hit.parent[hit.index] as StepNode) : undefined
 }
 
-function isDisallowedTargetHandle(handle: string): boolean {
-  return handle === LOOP_REF_HANDLE || handle === LOOP_COLLECT_HANDLE
-}
-
 /**
  * Wire a step input to a `$ref` from a source port.
  * @category App
  */
-function attachAfterLoopInto(
-  manifest: ExecutionManifest,
-  loopId: string,
-  detachedId: string,
-): StructureEditResult {
-  const list = manifest.detached
-  if (!Array.isArray(list)) return { ok: false, reason: STRUCTURE_EDIT_STEP_NOT_FOUND }
-  const root = list.find((node) => node.id === detachedId)
-  if (!root) return { ok: false, reason: STRUCTURE_EDIT_STEP_NOT_FOUND }
-  if (list.some((node) => node.id !== detachedId && nodeContainsId(node, detachedId))) {
-    return { ok: false, reason: CONNECTION_EDIT_INSIDE }
-  }
-  if (loopId === detachedId || nodeContainsId(root, loopId)) {
-    return { ok: false, reason: CONNECTION_EDIT_INSIDE }
-  }
-
-  const next = cloneManifest(manifest)
-  const without = dropDetachedRoot(next, detachedId)
-  if (!without) return { ok: false, reason: STRUCTURE_EDIT_STEP_NOT_FOUND }
-  const node = structuredClone(root)
-
-  const hit = findNodePlacement(without.steps, loopId)
-  if (!hit) return { ok: false, reason: STRUCTURE_EDIT_STEP_NOT_FOUND }
-  hit.parent.splice(hit.index + 1, 0, node)
-  return finalizeManifest(without)
-}
-
 function placeDetachedBeforeConnect(
   manifest: ExecutionManifest,
   sourceNodeId: string,
   _sourceHandle: string,
   detachedId: string,
 ): StructureEditResult {
-  const endLoopId = loopIdFromEndMarker(sourceNodeId)
-  if (endLoopId) return attachAfterLoopInto(manifest, endLoopId, detachedId)
   return attachAfter(manifest, sourceNodeId, detachedId)
 }
 
@@ -519,8 +482,8 @@ export function connectInputAndAttach(
   manifest: ExecutionManifest,
   target: ConnectInputTarget,
 ): StructureEditResult {
-  // Any attached node (step, if, parallel, loop) or a loop end node connects in place.
-  if (findNodePlacement(manifest.steps, loopIdFromEndMarker(target.targetStepId) ?? target.targetStepId)) {
+  // Any attached node (step, if, parallel, loop) connects in place.
+  if (findNodePlacement(manifest.steps, target.targetStepId)) {
     return connectInput(manifest, target)
   }
   if (!isDetachedRootStep(manifest, target.targetStepId)) {
@@ -558,7 +521,7 @@ export function connectInput(manifest: ExecutionManifest, target: ConnectInputTa
   if (target.targetStepId === target.sourceNodeId) {
     return { ok: false, reason: CONNECTION_EDIT_SELF }
   }
-  if (target.targetStepId === EXECUTION_RETURNS_NODE_ID || isDisallowedTargetHandle(target.targetHandle)) {
+  if (target.targetStepId === EXECUTION_RETURNS_NODE_ID) {
     return { ok: false, reason: CONNECTION_EDIT_HANDLE }
   }
   if (!sourceVisibleTo(manifest, { nodeId: target.sourceNodeId, handleId: target.sourceHandle }, target.targetStepId)) {

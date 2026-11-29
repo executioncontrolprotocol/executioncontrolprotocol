@@ -5,7 +5,8 @@ import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 import type { ExecutionManifest } from "@executioncontrolprotocol/protocol"
 import { describe, expect, it } from "vitest"
-import { CONNECTION_EDIT_NOT_BINDING, connectorDeletePreview, deleteConnector } from "../../src/graph/connection-edit.js"
+import { connectorDeletePreview, deleteConnector } from "../../src/graph/connection-edit.js"
+import { FLOW_EDIT_DEFERRED } from "../../src/graph/flow-handles.js"
 import { deleteSelection, isStructureHeaderSelection } from "../../src/graph/delete-selection.js"
 import { executionToReactFlow } from "../../src/graph/execution-to-reactflow.js"
 import { STRUCTURE_EDIT_EMPTY_STEPS } from "../../src/graph/structure-edit.js"
@@ -110,15 +111,15 @@ describe("deleteSelection", () => {
     expect(target.input?.seed).toBeUndefined()
   })
 
-  it("refuses control connector delete", () => {
+  it("refuses flow connector delete", () => {
     const edge = {
       id: "e",
       source: "A",
       target: "B",
-      data: { kind: "control" as const },
+      data: { kind: "flow" as const, tint: "sequence" as const },
     }
     const base = load("loop.ecp.json")
-    expect(deleteConnector(base, edge as never)).toMatchObject({ ok: false, reason: CONNECTION_EDIT_NOT_BINDING })
+    expect(deleteConnector(base, edge as never)).toMatchObject({ ok: false, reason: FLOW_EDIT_DEFERRED })
   })
 
   it("distinguishes structure headers from steps for selection typing", () => {

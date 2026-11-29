@@ -74,7 +74,7 @@ test.describe("Capability menu", () => {
 
   test("pane right-click adds echo at end and selects the node", async ({ page }) => {
     await open(page, linearPath)
-    await page.locator(".react-flow__pane").click({ button: "right" })
+    await page.locator(".react-flow__pane").click({ button: "right", position: { x: 40, y: 40 } })
     await expect(page.getByTestId("capability-menu")).toBeVisible()
     await expect(page.getByTestId("capability-menu-search")).toBeFocused()
     await page.getByTestId("capability-menu-search").fill("echo")
@@ -95,7 +95,7 @@ test.describe("Capability menu", () => {
 
   test("keyboard moves selection and Escape closes", async ({ page }) => {
     await open(page, linearPath)
-    await page.locator(".react-flow__pane").click({ button: "right" })
+    await page.locator(".react-flow__pane").click({ button: "right", position: { x: 40, y: 40 } })
     await expect(page.getByTestId("capability-menu")).toBeVisible()
     await expect(page.getByTestId("capability-menu-search")).toBeFocused()
     const items = page.locator('[data-testid^="capability-menu-item-"]')
@@ -165,7 +165,7 @@ test.describe("Capability menu", () => {
         { once: true },
       )
     })
-    await page.locator(".react-flow__pane").click({ button: "right" })
+    await page.locator(".react-flow__pane").click({ button: "right", position: { x: 40, y: 40 } })
     expect(await page.evaluate(() => window.__ecpContextMenuPrevented)).toBe(true)
     await expect(page.getByTestId("capability-menu")).toHaveCount(0)
   })

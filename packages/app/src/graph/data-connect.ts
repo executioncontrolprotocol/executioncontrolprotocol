@@ -16,10 +16,8 @@ import { isStepNode } from "./io-from-schema.js"
 import { portsAreCompatible } from "./port-compat.js"
 import { sourceVisibleTo } from "./read-order.js"
 import { EXECUTION_RETURNS_NODE_ID } from "./io-from-schema.js"
+import { isFlowHandle } from "./flow-handles.js"
 import {
-  LOOP_COLLECT_HANDLE,
-  LOOP_REF_HANDLE,
-  loopIdFromEndMarker,
   type ReactFlowDocument,
   type ReactFlowIfData,
   type ReactFlowIoData,
@@ -34,7 +32,8 @@ import {
  * @category App
  */
 export function isDataHandle(handleId: string | null | undefined): boolean {
-  return Boolean(handleId)
+  if (!handleId) return false
+  return !isFlowHandle(handleId)
 }
 
 function stepPort(
@@ -78,23 +77,18 @@ export function portOnDocument(
   if (!node) return undefined
   if (node.type === "ecp-step") return stepPort(node.data as ReactFlowStepData, handleId, side)
   if (node.type === "ecp-io") return ioPort(node.data as ReactFlowIoData, handleId, side)
-  if (node.type === "ecp-end") return undefined
   if (node.type === "ecp-loop" || node.type === "ecp-if" || node.type === "ecp-parallel") {
     return structurePort(node.data as ReactFlowLoopItemsData | ReactFlowIfData | ReactFlowParallelData, handleId, side)
   }
   return undefined
 }
 
-function disallowedSource(nodeId: string, handleId: string): boolean {
-  if (nodeId === EXECUTION_RETURNS_NODE_ID) return true
-  if (handleId === LOOP_REF_HANDLE || handleId === LOOP_COLLECT_HANDLE) return true
-  return false
+function disallowedSource(nodeId: string): boolean {
+  return nodeId === EXECUTION_RETURNS_NODE_ID
 }
 
-function disallowedTarget(nodeId: string, handleId: string): boolean {
-  if (nodeId === EXECUTION_RETURNS_NODE_ID) return true
-  if (handleId === LOOP_REF_HANDLE || handleId === LOOP_COLLECT_HANDLE) return true
-  return false
+function disallowedTarget(nodeId: string): boolean {
+  return nodeId === EXECUTION_RETURNS_NODE_ID
 }
 
 /**
@@ -124,7 +118,7 @@ export function dataConnectionRefusal(
   const targetHandle = connection.targetHandle
   if (!source || !target || !sourceHandle || !targetHandle) return CONNECTION_EDIT_HANDLE
   if (!isDataHandle(sourceHandle) || !isDataHandle(targetHandle)) return CONNECTION_EDIT_HANDLE
-  if (disallowedSource(source, sourceHandle) || disallowedTarget(target, targetHandle)) return CONNECTION_EDIT_HANDLE
+  if (disallowedSource(source) || disallowedTarget(target)) return CONNECTION_EDIT_HANDLE
 
   const sourcePort = portOnDocument(document, source, sourceHandle, "output")
   const targetPort = portOnDocument(document, target, targetHandle, "input")
@@ -134,7 +128,7 @@ export function dataConnectionRefusal(
 
   const detachedRoots = new Set((manifest.detached ?? []).map((node) => node.id))
   const exempt = detachedNodeIds(manifest)
-  const targetOwner = loopIdFromEndMarker(target) ?? target
+  const targetOwner = target
   if (exempt.has(targetOwner) && !detachedRoots.has(targetOwner)) {
     return CONNECTION_EDIT_NOT_STEP
   }

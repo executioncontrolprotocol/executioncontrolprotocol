@@ -14,7 +14,6 @@ import {
   type PositionOverrides,
   type ReactFlowDocument,
   deleteSelection,
-  isEndNodeSelection,
   isStructureHeaderSelection,
   type DeleteSelection,
   type RunGraphState,
@@ -115,11 +114,9 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
   const dagre = useMemo<{ document?: ReactFlowDocument; error?: string }>(() => {
     if (!workingManifest) return {}
     try {
-      const capabilityMeta: Record<string, { contract?: "step"; code?: "script" | "expression" }> = {}
+      const capabilityMeta: Record<string, { contract?: "step"; code?: "script" | "expression"; summary?: string }> = {}
       for (const [id, entry] of Object.entries(capabilities.byId)) {
-        if (entry.contract !== undefined || entry.code !== undefined) {
-          capabilityMeta[id] = { contract: entry.contract, code: entry.code }
-        }
+        capabilityMeta[id] = { contract: entry.contract, code: entry.code, summary: entry.summary }
       }
       return {
         document: executionToReactFlow(workingManifest, {
@@ -130,24 +127,14 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
     } catch (error) {
       return { error: `The graph could not be drawn: ${error instanceof Error ? error.message : String(error)}` }
     }
-  }, [workingManifest, capabilities.schemas])
+  }, [workingManifest, capabilities.schemas, capabilities.byId])
   const dagreDocument = dagre.document
 
-  const graphIdSets = useMemo(() => {
-    if (!dagreDocument) return { nonFrame: [] as string[], frames: [] as string[] }
-    const nonFrame: string[] = []
-    const frames: string[] = []
-    for (const node of dagreDocument.nodes) {
-      if (node.type === "ecp-tunnel") frames.push(node.id)
-      else nonFrame.push(node.id)
-    }
-    return { nonFrame, frames }
-  }, [dagreDocument])
+  const graphNodeIds = useMemo(() => (dagreDocument ? dagreDocument.nodes.map((node) => node.id) : []), [dagreDocument])
 
   const { overrides, commit: commitOverrides, clear: clearOverrides } = usePositionOverrides(
     source,
-    graphIdSets.nonFrame,
-    graphIdSets.frames,
+    graphNodeIds,
   )
 
   const encoded = useMemo<EncodedGraph>(() => {
@@ -196,9 +183,6 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
             }
             if (selectedId && isStructureHeaderSelection(workingManifest, selectedId)) {
               return { kind: "structure", structureId: selectedId }
-            }
-            if (selectedId && isEndNodeSelection(workingManifest, selectedId)) {
-              return { kind: "end", endNodeId: selectedId }
             }
             return { kind: "none" }
           })()
@@ -280,18 +264,6 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
     [commitOverrides],
   )
 
-  const onClearPositionOverrides = useCallback(
-    (nodeIds: readonly string[]) => {
-      if (nodeIds.length === 0) return
-      commitOverrides((current) => {
-        const next = { ...current }
-        for (const id of nodeIds) delete next[id]
-        return next
-      })
-    },
-    [commitOverrides],
-  )
-
   const onAutoLayout = useCallback(() => {
     clearOverrides()
   }, [clearOverrides])
@@ -320,7 +292,7 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
         if (entry.id === CONTROL_NODE_ENTRY_ID || entry.controlNode) {
           void applyManifestEdit((current) => {
             const result = insertConnectedControlNode(current, request.origin!, request.originPort!)
-            // A control node isn't pinned: the tree layout places it with its tunnels and end.
+            // A control node isn't pinned: the tree layout places it with its sides, paths or body.
             if (result.ok) stepId = result.structureId
             return result
           }).then(finish)
@@ -361,7 +333,7 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
       void applyManifestEdit((current) => {
         if (entry.id === CONTROL_NODE_ENTRY_ID || entry.controlNode) {
           const result = addControlNode(current, request.placement)
-          // A control node isn't pinned: the tree layout places it with its tunnels and end.
+          // A control node isn't pinned: the tree layout places it with its sides, paths or body.
           if (result.ok) stepId = result.structureId
           return result
         }
@@ -494,7 +466,6 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
               onOpenCapabilityMenu={readOnly ? undefined : openCapabilityMenu}
               onMenuDismiss={() => setCapabilityMenu(undefined)}
               onPositionDragStop={onPositionDragStop}
-              onClearPositionOverrides={onClearPositionOverrides}
               onAutoLayout={onAutoLayout}
               suppressNextFitRef={suppressNextFit}
               onUndo={() => void editor.undo()}

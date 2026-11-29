@@ -5,7 +5,7 @@ import type { CapabilityEntry, ExecutionManifest } from "@executioncontrolprotoc
 import { expect, test, type Page } from "@playwright/test"
 import { AppHostClient } from "../../src/client/api.js"
 import { retrieveItem, retrieveItems } from "../../src/client/results.js"
-import { executionToReactFlow, type ReactFlowDocument } from "../../src/graph/index.js"
+import { executionToReactFlow, flowEdges, type ReactFlowDocument } from "../../src/graph/index.js"
 import { manifestCapabilityUses, mergeCapabilityCatalog } from "../../src/web/hooks/useCapabilities.js"
 import { appUrl, startAppHarness, type AppE2eHarness } from "./support.js"
 
@@ -126,8 +126,9 @@ test.describe("Rendered connectivity", () => {
       const rf008 = attachReactFlow008Guard(page)
       const manifest = loadManifest(manifestPath)
       const doc = await encodeLikeWorkspace(harness, manifest)
-      const published = doc.edges.filter((edge) => edge.data.kind === "data")
+      const published = doc.edges
       const expectedIds = new Set(published.map((edge) => edge.id))
+      const expectedFlowIds = new Set(flowEdges(manifest).map((edge) => edge.id))
 
       await openWorkspace(page, manifestPath)
 
@@ -146,15 +147,19 @@ test.describe("Rendered connectivity", () => {
         expect(renderedIdSet.has(id), `${label} missing rendered edge ${id}`).toBe(true)
       }
 
+      // Every derived flow line is drawn, and nothing else draws as a flow line.
+      const renderedFlowIds = new Set([...renderedIdSet].filter((id) => id.startsWith("flow:")))
+      expect(renderedFlowIds, `${label} flow lines`).toEqual(expectedFlowIds)
+
       for (const edge of published) {
         if (!renderedIdSet.has(edge.id)) continue
         expect(
           doc.nodes.some((node) => node.id === edge.source),
-          `${label} unknown data edge source ${edge.source}`,
+          `${label} unknown edge source ${edge.source}`,
         ).toBe(true)
         expect(
           doc.nodes.some((node) => node.id === edge.target),
-          `${label} unknown data edge target ${edge.target}`,
+          `${label} unknown edge target ${edge.target}`,
         ).toBe(true)
       }
     })

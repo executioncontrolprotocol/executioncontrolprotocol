@@ -48,6 +48,10 @@ export interface ReactFlowPort {
  * @category App
  */
 export interface ReactFlowStepData {
+  /** True when this node's `do` is the join of an `if` or `parallel`. */
+  flowJoinTarget?: boolean
+  /** One-line capability summary (definition line), when the catalogue has it. */
+  summary?: string
   /** True when the step is listed under manifest `detached`. */
   detached?: boolean
   /** Display label (`label`, else the node id). */
@@ -98,6 +102,8 @@ export type ReactFlowControlKind = "if" | "forEach" | "for" | "parallel"
  * @category App
  */
 export interface ReactFlowControlData {
+  /** True when this node's `do` is the join of an `if` or `parallel`. */
+  flowJoinTarget?: boolean
   /** True when the control is listed under manifest `detached`. */
   detached?: boolean
   /** Kind shown read-only in the App. */
@@ -106,7 +112,11 @@ export interface ReactFlowControlData {
   label: string
   /** `if` condition expression, when set. */
   expression?: string
-  /** Scoped state key (`as`), when set. */
+  /** `if` condition script source (shown when there is no expression), when set. */
+  script?: string
+  /** Configured `parallel` max concurrency, when set. */
+  maxConcurrency?: number
+  /** Loop state key (`as`), when set. */
   as?: string
   /** Parallel path count. */
   pathCount?: number
@@ -138,58 +148,6 @@ export type ReactFlowLoopItemsData = ReactFlowControlData & { controlKind: "forE
  */
 export type ReactFlowParallelData = ReactFlowControlData & { controlKind: "parallel" }
 
-/**
- * Visual tunnel kind drawn between a control node and its `end`.
- * @category App
- */
-export type ReactFlowTunnelKind = "then" | "else" | "path" | "loop" | "rail" | "join"
-
-/**
- * Decorative tunnel around a control branch (not a dagre parent; drawn after layout).
- * @category App
- */
-/**
- * Tunnel metadata collected while encoding a control structure.
- * @category App
- */
-export interface TunnelSpec {
-  /** Tunnel node id (`ecp:tunnel:…`). */
-  tunnelId: string
-  /** Parent structure id in the manifest. */
-  structureId: string
-  tunnelKind: ReactFlowTunnelKind
-  label: string
-  controlNodeId: string
-  endNodeId: string
-  sideNodeIds: string[]
-  memberNodeIds: string[]
-  childTunnelIds: string[]
-  depth: number
-}
-
-export interface ReactFlowTunnelData {
-  /** True when the tunnel is under manifest `detached`. */
-  detached?: boolean
-  /** Parent structure id in the manifest. */
-  structureId: string
-  /** Which branch or body this tunnel outlines. */
-  tunnelKind: ReactFlowTunnelKind
-  /** Band label (`then`, `path 2`, `loop`, …). */
-  label: string
-  /** Control node for this structure (`if` / `parallel` / `loop`). */
-  controlNodeId?: string
-  /** Synthetic `end:<structureId>` node. */
-  endNodeId?: string
-  /** Nodes on this branch only, or loop body steps (excludes control and `end`). */
-  sideNodeIds?: string[]
-  /** Node ids used to size this tunnel after layout overrides. */
-  memberNodeIds: string[]
-  /** Nested tunnel node ids visually inside this tunnel. */
-  childTunnelIds: string[]
-  /** Nesting depth (`0` at the top level). */
-  depth: number
-}
-
 /** Target handle id for an unused multi-cardinal input slot (not stored in the manifest). @category App */
 export const EMPTY_INPUT_PORT_ID = "__empty"
 
@@ -205,92 +163,14 @@ export const LOOP_ITEM_HANDLE = "item"
 /** Source handle for a loop's iteration index (`for` / `forEach`). @category App */
 export const LOOP_INDEX_HANDLE = "index"
 
-/** Source handle on an `if` node's taken-side output. @category App */
+/** Handle id of an `if` then-side scope (a read-order scope key; an `if` has no data port). @category App */
 export const IF_THEN_HANDLE = "then"
 
-/** Source handle on an `if` node's alternate-side output. @category App */
+/** Handle id of an `if` else-side scope (a read-order scope key; an `if` has no data port). @category App */
 export const IF_ELSE_HANDLE = "else"
 
-/** Prefix for parallel path output handles (`path-1`, `path-2`, …). @category App */
+/** Prefix of a `parallel` path scope key (`path-1`, ...; a `parallel` has no data port). @category App */
 export const PARALLEL_PATH_HANDLE_PREFIX = "path-"
-
-/** @deprecated Old loop `ref` port id; retained for layout tests during migration. @category App */
-export const LOOP_REF_HANDLE = "ref"
-
-/** @deprecated Old loop `collect` port id. @category App */
-export const LOOP_COLLECT_HANDLE = "collect"
-
-/** Prefix of a drawn end marker's React Flow id (`end:<structureId>:<side>`). @category App */
-export const END_NODE_PREFIX = "end:"
-
-/**
- * Which tunnel side an end marker closes (`then`, `else`, `path-1`, `loop`, …).
- * @category App
- */
-export type EndMarkerSide = "then" | "else" | "loop" | `path-${number}`
-
-const END_MARKER_SIDE_PATTERN = /^(then|else|loop|path-\d+)$/
-
-/**
- * React Flow node id for a structure's end marker on one side.
- * @category App
- */
-export function endMarkerId(structureId: string, side: EndMarkerSide): string {
-  return `${END_NODE_PREFIX}${structureId}:${side}`
-}
-
-/**
- * Parse an end marker id into structure id and side, or `undefined` when not a marker.
- * @category App
- */
-export function parseEndMarkerId(
-  nodeId: string,
-): { structureId: string; side: EndMarkerSide } | undefined {
-  if (!nodeId.startsWith(END_NODE_PREFIX)) return undefined
-  const rest = nodeId.slice(END_NODE_PREFIX.length)
-  const colon = rest.indexOf(":")
-  if (colon <= 0) return undefined
-  const structureId = rest.slice(0, colon)
-  const side = rest.slice(colon + 1)
-  if (!END_MARKER_SIDE_PATTERN.test(side)) return undefined
-  return { structureId, side: side as EndMarkerSide }
-}
-
-/**
- * Loop structure id when `nodeId` is that loop's `end loop` marker.
- * @category App
- */
-export function loopIdFromEndMarker(nodeId: string): string | undefined {
-  const parsed = parseEndMarkerId(nodeId)
-  if (!parsed || parsed.side !== "loop") return undefined
-  return parsed.structureId
-}
-
-/**
- * Payload for a control `end` node on the graph (drawn, not stored in the manifest).
- * @category App
- */
-/**
- * Layout-only placeholder for an empty branch (not shown in the App).
- * @category App
- */
-export interface ReactFlowPlaceholderData {
-  /** Unused; keeps the node shape valid. */
-  label: string
-}
-
-export interface ReactFlowEndData {
-  /** True when the parent structure is under manifest `detached`. */
-  detached?: boolean
-  /** Parent structure id (`if`, `parallel`, or `loop`). */
-  structureId: string
-  /** Which control this ends. */
-  structureKind: "if" | "parallel" | "loop"
-  /** Tunnel side this marker closes (`then`, `else`, `path-1`, `loop`, …). */
-  side: EndMarkerSide
-  /** Display label (`end then`, `end loop`, …). */
-  label: string
-}
 
 /**
  * React Flow node.
@@ -303,35 +183,29 @@ export interface ReactFlowNode {
   type:
     | "ecp-step"
     | "ecp-io"
-    | "ecp-tunnel"
     | "ecp-loop"
     | "ecp-if"
     | "ecp-parallel"
-    | "ecp-end"
-    | "ecp-placeholder"
   /** Layout position (absolute; the canvas is the execution surface). */
   position: { x: number; y: number }
   /** Node payload. */
   data:
     | ReactFlowStepData
     | ReactFlowIoData
-    | ReactFlowTunnelData
     | ReactFlowLoopItemsData
     | ReactFlowIfData
     | ReactFlowParallelData
-    | ReactFlowEndData
-    | ReactFlowPlaceholderData
   /** Soft size hint from layout. */
   style?: { width?: number; height?: number; pointerEvents?: string }
-  /** Draw order; tunnels sit behind steps. */
+  /** Draw order. */
   zIndex?: number
 }
 
 /**
- * Edge kind. `control` edges are layout-only and never published.
+ * Edge kind: `data` is a `$ref` binding; `flow` is derived from the tree.
  * @category App
  */
-export type ReactFlowEdgeKind = "data" | "control"
+export type ReactFlowEdgeKind = "data" | "flow"
 
 /**
  * Data edge payload (published `$ref` bindings).
@@ -350,20 +224,32 @@ export interface ReactFlowDataEdgeData {
   statePath: string
 }
 
+/** Stroke colour family for a derived flow edge. @category App */
+export type FlowEdgeTint = "sequence" | "then" | "else" | "loop" | "parallel"
+
 /**
- * Layout-only control edge between structure nodes.
+ * Derived flow edge (manifest tree order).
  * @category App
  */
-export interface ReactFlowControlEdgeData {
+export interface ReactFlowFlowEdgeData {
   /** Discriminator. */
-  kind: "control"
+  kind: "flow"
+  /** Stroke colour family. */
+  tint: FlowEdgeTint
+  /** Target `do` is a join for an `if` / `parallel`. */
+  joinTarget?: boolean
+  /**
+   * Absolute Y for a loop `then` detour (horizontal segment below the loop body). Set during layout when the body
+   * is non-empty.
+   */
+  detourY?: number
 }
 
 /**
- * Data or layout-control edge payload.
+ * Data or flow edge payload.
  * @category App
  */
-export type ReactFlowPlainEdgeData = ReactFlowDataEdgeData | ReactFlowControlEdgeData
+export type ReactFlowPlainEdgeData = ReactFlowDataEdgeData | ReactFlowFlowEdgeData
 
 /**
  * React Flow edge.
@@ -426,7 +312,7 @@ export interface ReactFlowEncodeOptions {
   /** Capability I/O JSON Schemas. Without them, ports come from `input` keys only. */
   capabilitySchemas?: CapabilitySchemaIndex
   /** Capability `contract` / `code` metadata for transform and multi-cardinal ports. */
-  capabilityMeta?: Record<string, { contract?: "step"; code?: "script" | "expression" }>
+  capabilityMeta?: Record<string, { contract?: "step"; code?: "script" | "expression"; summary?: string }>
 }
 
 /**

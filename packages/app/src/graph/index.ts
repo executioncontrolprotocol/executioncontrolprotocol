@@ -2,38 +2,61 @@
  * Execution graph encoder: manifest to React Flow nodes and edges, layout and run status.
  * @category App
  */
-export { executionToReactFlow, sidePlaceholderId } from "./execution-to-reactflow.js"
+export { executionToReactFlow } from "./execution-to-reactflow.js"
+export { loopThenDetourPath } from "./flow-edge-path.js"
+export { flowEdges, flowEdgeId, joinTargetIds, type ReactFlowFlowEdge } from "./flow-edges.js"
 export {
-  computeRailVisualLayer,
-  JOIN_RIBBON_WIDTH,
-  SIDE_BAND_PADDING,
-  controlNestingDepth,
-  roundedRectPath,
-  joinFunnelPath,
-  sideTunnelPath,
-  RAIL_STROKE_WIDTH,
-  type RailLabelShape,
-  type RailLayerDimming,
-  type RailLoopShape,
-  type RailPathShape,
-  type RailVisualShape,
-} from "./rail-layer.js"
+  LOOP_THEN_DETOUR_GAP,
+  annotateLoopThenDetours,
+  loopBodyBottomY,
+  loopThenDetourY,
+  loopsInManifest,
+  manifestNodeIdsInList,
+} from "./loop-then-detour.js"
 export {
-  BRANCH_ENTRY_CURVE,
-  BRANCH_LANE_SPACING,
-  composeBranchPath,
-  computeBranchRoutes,
-  pathBoundingBox,
-  pathEndPoint,
-  pathMidpoint,
-  pathStartPoint,
-  pointInBox,
-  railBandBoxes,
-  type BranchRouteEdge,
-  type BranchRoutingInput,
-} from "./branch-routing.js"
+  ifSidesByNodeId,
+  isFlowEdgeUntaken,
+  isUntakenSide,
+  type IfChoices,
+  type IfSideRef,
+} from "./if-sides.js"
+export {
+  FLOW_DO_HANDLE,
+  FLOW_EACH_HANDLE,
+  FLOW_EDIT_DEFERRED,
+  FLOW_ELSE_HANDLE,
+  FLOW_HANDLE_PREFIX,
+  FLOW_IF_THEN_HANDLE,
+  FLOW_PATH_HANDLE_PREFIX,
+  FLOW_THEN_HANDLE,
+  flowPathHandle,
+  flowPortsForNode,
+  isFlowHandle,
+  type FlowPortLayout,
+  type FlowPortSpec,
+  type FlowPortTone,
+} from "./flow-handles.js"
+export {
+  NODE_CARD_WIDTH,
+  NODE_DATA_PAD_TOP,
+  NODE_FLOW_PAD_TOP,
+  NODE_HANDLE_SIZE,
+  NODE_HEADER_CHIP_ROW_HEIGHT,
+  NODE_HEADER_HEIGHT,
+  NODE_IO_WIDTH,
+  nodeHeaderHasChipRow,
+  nodeHeaderHeight,
+  NODE_PORT_ROW_HEIGHT,
+  NODE_SECTION_PAD_BOTTOM,
+  dataRowCenterY,
+  dataSectionHeight,
+  flowRowCenterY,
+  flowSectionHeight,
+  nodeBodyHeight,
+  nodeBodyMetrics,
+  type NodeBodyMetrics,
+} from "./node-body-metrics.js"
 export { readerScope } from "./read-order.js"
-export type { TunnelSpec } from "./types.js"
 export { analyseMergePort, type MergePortAnalysis, type ScopeSegment as MergeScopeSegment } from "./merge-port-scope.js"
 export {
   kindSwitchAvailability,
@@ -77,22 +100,9 @@ export {
 } from "./connection-edit.js"
 export {
   deleteSelection,
-  isEndNodeSelection,
   isStructureHeaderSelection,
-  STRUCTURE_EDIT_DELETE_END,
   type DeleteSelection,
 } from "./delete-selection.js"
-export { frameAtFlowPoint, placementAtFlowPoint, tunnelAtFlowPoint } from "./band-placement.js"
-export {
-  MARKER_SCOPE_UNCHANGED,
-  REPARENT_UNCHANGED,
-  applyMarkerSnap,
-  markerSnapHighlight,
-  reparentDropTarget,
-  reparentNodeAtPoint,
-  snapMarkerX,
-  type MarkerSnapCenter,
-} from "./marker-scope.js"
 export {
   addParallelPath,
   appendEmptyParallelPath,
@@ -218,18 +228,6 @@ export {
   type ValueSchemaHint,
 } from "./value-schema-hint.js"
 export {
-  computeAllTunnelRects,
-  computeTunnelRect,
-  isNodeInsideTunnel,
-  nodeBox,
-  rectContainsRect,
-  rectsIntersect,
-  resizeTunnelNodes,
-  tunnelBounds,
-  tunnelRects,
-  TUNNEL_PADDING,
-} from "./tunnel-geometry.js"
-export {
   loopsCrossedBetween,
   loopDepthForStep,
   typeLabelCrossingLoops,
@@ -250,13 +248,12 @@ export {
   treeLayoutReactFlowDocument,
   translateDocumentNodes,
   documentMaxY,
-  TREE_EMPTY_SIDE_HEIGHT,
-  TREE_END_HEIGHT,
-  TREE_END_WIDTH,
+  TREE_FORK_GAP,
   TREE_GAP_X,
   TREE_GAP_Y,
+  TREE_NEST_GAP,
   TREE_NODE_WIDTH,
-  TREE_TUNNEL_PADDING,
+  documentBounds,
 } from "./tree-layout.js"
 export {
   POSITION_STORAGE_PREFIX,
@@ -285,22 +282,12 @@ export {
   type RunGraphStep,
 } from "./map-run-events.js"
 export {
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
   EMPTY_INPUT_PORT_ID,
-  LOOP_COLLECT_HANDLE,
   LOOP_COUNT_HANDLE,
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
-  LOOP_REF_HANDLE,
-  PARALLEL_PATH_HANDLE_PREFIX,
-  END_NODE_PREFIX,
-  endMarkerId,
-  parseEndMarkerId,
-  loopIdFromEndMarker,
 } from "./types.js"
-export type { EndMarkerSide } from "./types.js"
 export type {
   CapabilityIoSchemas,
   CapabilitySchemaIndex,
@@ -310,18 +297,16 @@ export type {
   ReactFlowEdge,
   ReactFlowEdgeKind,
   ReactFlowEncodeOptions,
-  ReactFlowEndData,
   ReactFlowIfData,
   ReactFlowIfChoiceDetail,
   ReactFlowLoopItemsData,
   ReactFlowLoopProgressDetail,
-  ReactFlowTunnelData,
-  ReactFlowTunnelKind,
   ReactFlowIoData,
   ReactFlowIoKind,
   ReactFlowLoopRoundDetail,
   ReactFlowNode,
-  ReactFlowControlEdgeData,
+  FlowEdgeTint,
+  ReactFlowFlowEdgeData,
   ReactFlowDataEdgeData,
   ReactFlowPlainEdgeData,
   ReactFlowParallelData,

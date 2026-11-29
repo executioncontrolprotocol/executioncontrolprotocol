@@ -1,8 +1,3 @@
-import { readFileSync } from "node:fs"
-import path from "node:path"
-import { fileURLToPath } from "node:url"
-import type { ExecutionManifest } from "@executioncontrolprotocol/protocol"
-import { executionToReactFlow, tunnelRects } from "../../src/graph/index.js"
 import { describe, expect, it } from "vitest"
 import {
   parsePositionOverrides,
@@ -10,27 +5,7 @@ import {
   positionStorageKey,
   prunePositionOverrides,
 } from "../../src/graph/positions.js"
-import type { ReactFlowDocument, ReactFlowNode, ReactFlowTunnelData } from "../../src/graph/types.js"
-
-function tunnelNode(id: string, members: string[], depth: number): ReactFlowNode {
-  return {
-    id,
-    type: "ecp-tunnel",
-    position: { x: 0, y: 0 },
-    style: { width: 400, height: 300, pointerEvents: "none" },
-    data: {
-      structureId: "loop",
-      tunnelKind: "loop",
-      label: "loop",
-      controlNodeId: "loop",
-      endNodeId: "end:loop:loop",
-      sideNodeIds: members.filter((m) => m !== "loop" && m !== "end:loop:loop"),
-      memberNodeIds: members,
-      childTunnelIds: [],
-      depth,
-    } satisfies ReactFlowTunnelData,
-  }
-}
+import type { ReactFlowDocument, ReactFlowNode } from "../../src/graph/types.js"
 
 function step(id: string, x: number, y: number): ReactFlowNode {
   return {
@@ -64,23 +39,16 @@ describe("parsePositionOverrides", () => {
 })
 
 describe("placeWithOverrides", () => {
-  it("moves overridden nodes and rebuilds the tunnel", () => {
+  it("moves overridden nodes and leaves the rest and the edges alone", () => {
     const document: ReactFlowDocument = {
-      nodes: [
-        { id: "loop", type: "ecp-loop", position: { x: -50, y: 0 }, style: { width: 260 }, data: { label: "loop", inputs: [], outputs: [] } },
-        { id: "end:loop:loop", type: "ecp-end", position: { x: 900, y: 0 }, data: { label: "end loop", structureId: "loop", side: "loop", structureKind: "loop" } },
-        step("a", 0, 0),
-        step("b", 400, 0),
-        tunnelNode("ecp:tunnel:loop:loop", ["loop", "a", "b", "end:loop:loop"], 0),
-      ],
+      nodes: [step("a", 0, 0), step("b", 400, 0)],
       edges: [],
     }
     const placed = placeWithOverrides(document, { a: { x: 100, y: 50 } })
-    const a = placed.nodes.find((node) => node.id === "a")!
-    expect(a.position).toEqual({ x: 100, y: 50 })
-    const tunnel = placed.nodes.find((node) => node.type === "ecp-tunnel")!
-    expect(tunnel.position.x).toBeLessThanOrEqual(100)
-    expect(tunnel.position.x + Number(tunnel.style?.width)).toBeGreaterThanOrEqual(400 + 260)
+    expect(placed.nodes.find((node) => node.id === "a")!.position).toEqual({ x: 100, y: 50 })
+    expect(placed.nodes.find((node) => node.id === "b")!.position).toEqual({ x: 400, y: 0 })
+    expect(placed.edges).toBe(document.edges)
+    expect(document.nodes[0]!.position).toEqual({ x: 0, y: 0 })
   })
 
   it("ignores overrides for unknown ids", () => {
@@ -91,38 +59,23 @@ describe("placeWithOverrides", () => {
 })
 
 describe("prunePositionOverrides", () => {
-  it("drops removed and tunnel ids, keeps pending inserts", () => {
+  it("drops removed ids and keeps pending inserts", () => {
     const previous = new Set(["a", "b"])
     const next = new Set(["a"])
-    const tunnels = new Set(["ecp:tunnel:b:loop"])
     const overrides = {
       a: { x: 0, y: 0 },
       b: { x: 1, y: 1 },
       pending: { x: 2, y: 2 },
-      "ecp:tunnel:b:loop": { x: 3, y: 3 },
     }
-    expect(prunePositionOverrides(overrides, previous, next, tunnels)).toEqual({
+    expect(prunePositionOverrides(overrides, previous, next)).toEqual({
       a: { x: 0, y: 0 },
       pending: { x: 2, y: 2 },
     })
   })
-})
 
-describe("placeWithOverrides grows tunnels when body nodes move", () => {
-  const manifest = JSON.parse(
-    readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../examples/patterns/loop-for.ecp.json"), "utf8"),
-  ) as ExecutionManifest
-
-  it("rebuilds loop tunnel bounds after a body drag", () => {
-    const encoded = executionToReactFlow(manifest)
-    const loopId = manifest.steps.find((step) => step.type === "loop")?.id ?? "retry"
-    const bodyId = (manifest.steps[0] as { type: string; steps?: Array<{ id: string }> }).steps?.[0]?.id ?? "attempt"
-    const end = encoded.nodes.find((node) => node.id === `end:${loopId}:loop`)!
-    const placed = placeWithOverrides(encoded, { [bodyId]: { x: end.position.x + 600, y: end.position.y } })
-    const tunnel = placed.nodes.find((node) => node.id === `ecp:tunnel:${loopId}:loop`)!
-    const body = placed.nodes.find((node) => node.id === bodyId)!
-    expect(body.position.x + 260).toBeLessThanOrEqual(tunnel.position.x + Number(tunnel.style?.width))
-    const rects = tunnelRects(placed.nodes)
-    expect(rects.get(`ecp:tunnel:${loopId}:loop`)?.width).toBeGreaterThan(Number(tunnel.style?.width) - 400)
+  it("keeps everything when no id was removed", () => {
+    const ids = new Set(["a", "b"])
+    const overrides = { a: { x: 0, y: 0 }, b: { x: 1, y: 1 } }
+    expect(prunePositionOverrides(overrides, ids, ids)).toEqual(overrides)
   })
 })

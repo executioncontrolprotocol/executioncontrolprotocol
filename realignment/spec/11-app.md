@@ -23,12 +23,12 @@ views, runs and edits executions on the canvas. The JSON view stays read-only.
 
 | View | Content | Data |
 | --- | --- | --- |
-| Graph | React Flow canvas: steps, one control node per `if` / `loop` / `parallel` with ports; grey **rail** and coloured **tunnels** (SVG overlay); one **end marker** per side, path, or loop (`end:<structureId>:<side>`, no ports); data branches routed on lanes for `$ref` / `$state` only; `manifest.detached` nodes off the rail with a **disconnected** badge | `retrieve { type: "execution", id \| path }` |
-| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. End markers are not selectable and have no panel. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
+| Graph | React Flow canvas: steps and one control node per `if` / `loop` / `parallel`; each node has a **FLOW** section (`do` in, `then` / `else` / `each` / `path N` out) and a **DATA** section (typed ports). Flow lines are derived from the manifest tree (never stored) and drawn between flow ports (`ecp-flow` edges); data branches (`ecp-data` edges) are drawn for `$ref` / `$state` only; `manifest.detached` nodes sit off the main chain with a **disconnected** badge | `retrieve { type: "execution", id or path }` |
+| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
 | Add-node menu | **Core** group first (control node and `contract: "step"` + `code: "script"` capabilities), then plugin groups | `retrieve { type: "capability" }` |
 | Edge panel | Selected branch: source node and port, target node and port, and a **Delete** button that removes the `$ref` (the input becomes unbound; validation reports it when required). Nothing else is editable here. Autosave via `commit { type: "execution", action: "update", id \| path, ifVersion, draft: true }` | execution `commit` |
 | Validation | Issues list (code, message, path, suggestions); clicking an issue selects the node; nodes with errors get an error badge | `issues` from execution `retrieve` and draft `commit`; `execute { mode: "validate" }` |
-| Run | Input form from `execution.accepts`; live step status; `if.select` dims the untaken side (rail band, nodes, and that side's end marker); loop overlays: `round N` on the control node (`loop.round`) and `rN` on the loop end marker; forEach: `loop.start` / `loop.item.*` / `loop.end`; result JSON; errors with issues | `execute { wait: false }` then `/v1/watch?runId=` |
+| Run | Input form from `execution.accepts`; live step status; `if.select` dims the untaken side (its nodes and its `ecp-flow` lines, up to and including the line into the join); loop overlays: `round N` on the control node (`loop.round`); forEach: `loop.start` / `loop.item.*` / `loop.end`; result JSON; errors with issues | `execute { wait: false }` then `/v1/watch?runId=` |
 | Runs | Run history for this execution; selecting a run replays its statuses on the graph and shows step inputs/outputs (redacted) | `retrieve { type: "run", filter: { executionId }, include: ["steps"] }` |
 | JSON | Read-only Monaco view of the manifest | — |
 
@@ -61,22 +61,28 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   good graph on screen and shows the load error (`ECP_EXECUTION_LOAD`) until the next good save.
   Reloading never interrupts a run in progress; the run panel keeps showing it. A text edit still
   inside the 500 ms autosave pause is discarded on external reload with a one-line note.
-- Layout: tree layout, left-to-right; painted **rail** SVG (`pointer-events: none`, `data-testid="ecp-rail-layer"`).
-  **`ecp-tunnel`** nodes are invisible membership frames only; not `parentId`, not the painted tunnels. **Control nodes**
-  (`ecp-if`, `ecp-parallel`, `ecp-loop` — one component with Kind). **End markers** (`ecp-end`, id
-  `end:<structureId>:then|else|path-N|loop`, no ports) sit inside each tunnel edge; dragging one changes scope. Steps
-  inside have typed ports. See `packages/app/REACTFLOW_RENDER.md` and `realignment/graph-model.md`.
+- Layout: tree layout, left to right, extending `tree-layout.ts`. A chain is one row on a centerline shared by
+  Inputs, the steps and Outputs. An `if` puts `then` above and `else` below its control node (a lone side goes
+  above or below; an empty side takes no row); a `parallel` stacks its paths with the middle path on the centerline;
+  a loop body goes to the right of the loop. The **join** (the node after the `if` / `parallel`, or Outputs, or the
+  enclosing structure's join) sits on the centerline after the widest side. Row heights come from the node body
+  (FLOW rows plus DATA rows; card width 230 px, Inputs / Outputs 180 px). **Control nodes** (`ecp-if`,
+  `ecp-parallel`, `ecp-loop`) are one component with Kind. There are no rail, tunnel or end-marker nodes: five node
+  types only (`ecp-step`, `ecp-io`, `ecp-loop`, `ecp-if`, `ecp-parallel`). See `packages/app/REACTFLOW_RENDER.md`
+  and `realignment/graph-model.md`.
+- **Flow lines** (`ecp-flow`, id `flow:<source>:<sourceHandle>:<target>`, derived by `flowEdges(manifest)`): a step or
+  loop sends `then` to the next node of its list; an `if` or `parallel` has no line off the structure, each side or
+  path starts at its handle (`flow-then`, `flow-else`, `flow-path-N`) and its last node ends at the join; a loop sends
+  `flow-each` to its first body node and its own `then` to what follows it. Tints: grey sequence and parallel,
+  green `then`, red `else`, indigo loop body (a side tint wins over indigo). Flow lines are not selectable or
+  editable in this release: a drop on a flow handle edits nothing.
 - **Connectivity (graph).** C1: every `$ref` / `$state` in step or control `input` (including nested
   paths, merge-port lists, and `$script.params`) is drawn as a **data branch** from its producer
-  (execution inputs, step `as`, loop `item` / `index`, enclosing `if` / `parallel` scoped `as` via
-  `then` / `else` / `path N`). Branches after a loop carry arrays; the graph shows that on the reading
-  port type (`T[]`). Literal-only inputs have no branch. No sequence-only connectors or orphans. A
+  (execution inputs, step `as`, loop `item` / `index`). Branches after a loop carry arrays; the graph shows that on the reading
+  port type (`T[]`). Literal-only inputs have no branch. Order is shown by flow lines, not data branches. A
   `detached` step has a badge and no required connector.
 - Every canvas edit is a pure function `(manifest, action) → manifest` in `packages/app/src/graph/`.
-- Tunnels are drawn only on the rail layer (grey rail; indigo striped loop with ↻ title; green `then`;
-  red `else`; blue `path N`). Side labels sit outside the band; end marker labels inside the edge.
-  Tunnels and end markers are never selected, configured, or connected to. The control node starts each
-  side; an end marker closes that side.
+- Flow lines and flow ports are never selected, configured, or connected to by hand in this release.
 - **Delete** (key and menu) by selection:
 
   | Selection | Result |
@@ -84,7 +90,7 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   | Branch | Removes the `$ref` on the target input |
   | Step(s) | Removes them (the execution keeps at least one top-level step) |
   | Control node | Removes it and splices its nodes into the parent: `then` before `else`, paths in order, the loop body. The menu also offers **Delete with its nodes** |
-  | End marker | Nothing; no menu; Delete does not remove it |
+  | Flow line | Nothing; flow lines are derived and not selectable |
   | Inputs, Outputs, nothing | Nothing |
 
   **Delete** and **Backspace** apply the same rules to the canvas selection.
@@ -100,10 +106,9 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   - **Control node** also: **Add node in then** / **else** (`if`), **Add node in path N** and **Add
     path** (`parallel`), **Add node in the loop** (`loop`); and **Delete with its nodes**. A new node
     goes first in that list.
-  - **End marker:** right-click is suppressed; no App menu.
   - **Edge**: Configure, Delete branch.
-  - **Empty canvas**: the capability menu. Inside a tunnel it inserts into that list at the position
-    nearest the cursor (`then`, `else`, a path, the loop body); elsewhere at the top level.
+  - **Empty canvas**: the capability menu; the node is inserted at the top level. To insert inside a side, a
+    path or a loop body use the control node's menu (**Add node in then** and so on).
 
   Menus pick an action; Configure opens the right-hand panel. No modal configure dialog.
 - The capability menu is the same for canvas right-click and for dropping a connection on empty
@@ -114,10 +119,9 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   list when the sources are on opposite sides of the same `if`). Targets are steps and control nodes
   (`if`, `parallel`, loop driver `items` / `count`). By source: a step output writes
   `state.<as>[.field]`; Inputs `state.<key>`; loop `item` / `index` → `state.<as>` /
-  `state.<as>Index`; an `if` `then` / `else` port or `parallel` path port → `state.<as>` (`as` is set
-  from the control id when missing). A drop is refused when the types don't fit or the reader would
-  run before the writer: `then` / `else` / path ports and loop `item` / `index` are readable only
-  inside their tunnel. A drop on empty canvas opens the capability menu and
+  `state.<as>Index`. A drop is refused when the types don't fit or the reader would
+  run before the writer: loop `item` / `index` are readable only inside their loop. A drop on a flow
+  handle (`flow-*`) is refused and edits nothing (flow editing is a later step). A drop on empty canvas opens the capability menu and
   wires the first compatible port. If none is compatible, the step is still inserted, unwired.
 - Nodes can be dragged. Layout runs on open; dragged positions override it and are kept in the
   browser only, not in the manifest. An **Auto layout** control clears them.
@@ -130,15 +134,14 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   commit or debounced edit is still pending.
 - Undo and redo sit in the canvas control bar next to zoom in, zoom out and fit, and on Ctrl/Cmd+Z,
   Shift+Ctrl/Cmd+Z, and Ctrl/Cmd+Y when focus is not in a text field; **Delete** and **Backspace**
-  delete the current canvas selection under the same focus rules. A drag that only stores a position
-  override is not an undo step. Dragging an end marker or dragging a node into or out of a tunnel is one
-  undo step. Both are disabled while the canvas is read-only.
+  delete the current canvas selection under the same focus rules. A drag only stores a position
+  override and is not an undo step. Both are disabled while the canvas is read-only.
 - While a run is live or a replay is selected, the manifest cannot change: no editing menus, no
   connecting, editors read-only. Dragging nodes is still allowed.
 - The App was ported from the pre-realignment tree into `packages/app` (`execution-to-reactflow.ts`,
   `extract-data-edges.ts`, `layout.ts`, `map-run-events.ts`, `ports-from-schema.ts`,
   `EcpStepNode`, `EcpDataEdge`, structure node components, `EcpIoNode`, `RunInputForm`, `RunOutputView`,
-  styles). Manifest v2 (`uses`, markers, `if` / `parallel` / `loop`; end markers drawn, not stored); ports from JSON Schema (`accepts`/`returns`).
+  styles). Manifest v2 (`uses`, markers, `if` / `parallel` / `loop`; flow lines derived, not stored); ports from JSON Schema (`accepts`/`returns`).
   Port type labels: `file` / `file!` for `x-ecp-file` without `access: "url"` (including legacy
   `x-ecp-file: true`); `url` / `url!` when `access` is `url`, so the graph shows a publish step
   is required before binding.
@@ -147,14 +150,14 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
 
 ## Tests
 
-- Unit (Vitest + jsdom): manifest → graph mapping for every node kind and marker; run-event →
+- Unit (Vitest + jsdom): manifest → graph mapping for every node kind and marker, flow-line derivation (`flowEdges`: one case per rule), tree layout invariants; run-event →
   status mapping; input form generation from `accepts`.
 - Playwright (against a real host started in a temp `ECP_HOME` with `plugin-test` linked):
   open by path and from the `dir` list; validation issues render and select nodes; an external file
   change updates the App within 1 s; editing a script commits `scripts` and re-validates; a file
   that fails to parse keeps the last good graph and `ECP_EXECUTION_LOAD`, then recovers; run
-  statuses and result; runs list replays; unauthorised access. Menus (pane, edge, node, control node); rail layer and coloured tunnels; routed
-  branches (`rail3-routing`); end-marker scope drag with one undo (`marker-scope`); connect including a
+  statuses and result; runs list replays; unauthorised access. Menus (pane, edge, node, control node); every pattern example draws exactly its derived flow lines
+  and data branches; the if / else pattern with its join (screenshot); connect including a
   refused incompatible drop and a branch to an `if` input; Delete of a branch or control node; wrap a
   step in an `if` and edit its expression; change loop Kind; add a node in `else` from the control-node
   menu; autosave with no Save button (`draft: true`); undo and redo where edits apply.

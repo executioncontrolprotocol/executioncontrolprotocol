@@ -12,7 +12,8 @@ import {
   connectInput,
   insertConnectedStep,
 } from "../../src/graph/connection-edit.js"
-import { LOOP_ITEM_HANDLE, LOOP_REF_HANDLE } from "../../src/graph/types.js"
+import { EXECUTION_RETURNS_NODE_ID } from "../../src/graph/io-from-schema.js"
+import { LOOP_ITEM_HANDLE } from "../../src/graph/types.js"
 import { longestMatchingPortId, OUTPUT_HANDLE_ID } from "../../src/graph/extract-data-edges.js"
 import type { ReactFlowPort } from "../../src/graph/types.js"
 
@@ -185,8 +186,8 @@ describe("connectInput", () => {
       connectInput(base, {
         sourceNodeId: "writer",
         sourceHandle: "text",
-        targetStepId: "later",
-        targetHandle: LOOP_REF_HANDLE,
+        targetStepId: EXECUTION_RETURNS_NODE_ID,
+        targetHandle: "text",
       }),
     ).toMatchObject({ ok: false, reason: CONNECTION_EDIT_HANDLE })
     expect(base).toEqual(before)

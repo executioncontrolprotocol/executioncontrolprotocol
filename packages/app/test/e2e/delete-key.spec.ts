@@ -98,13 +98,15 @@ test.describe("Delete key", () => {
     await expect(page.locator(".react-flow__edge.ecp-rf-edge--selected")).toHaveCount(0)
   })
 
-  test("Delete does not remove loop end nodes", async ({ page }) => {
+  test("Delete does not remove a flow line (flow editing is not available yet)", async ({ page }) => {
     await open(page)
-    await page.getByTestId("ecp-end-end:retry:loop").click({ force: true })
+    const line = page.getByTestId("ecp-flow-edge-flow:retry:flow-each:tick")
+    await expect(line).toBeAttached({ timeout: 15_000 })
+    await line.click({ force: true })
     const before = readFileSync(branchLoopPath, "utf8")
     await page.keyboard.press("Delete")
     expect(readFileSync(branchLoopPath, "utf8")).toBe(before)
-    await expect(page.getByTestId("ecp-end-end:retry:loop")).toBeVisible()
+    await expect(line).toBeAttached()
   })
 
   test("read-only replay ignores Delete", async ({ page }) => {

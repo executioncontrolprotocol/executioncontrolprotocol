@@ -5,7 +5,6 @@ import type { AddStepPlacement } from "../../graph/index.js"
 import {
   connectorDeletePreview,
   findStructure,
-  isEndNodeSelection,
   unwrapStructure,
   wrapSelectionIds,
   wrapSteps,
@@ -91,10 +90,9 @@ export function CanvasMenu({
   const [pos, setPos] = useState({ left: state.clientX, top: state.clientY })
 
   const nodeId = state.kind === "node" ? state.nodeId : undefined
-  const isEnd = nodeId !== undefined && isEndNodeSelection(manifest, nodeId)
-  const structure = nodeId !== undefined && !isEnd ? findStructure(manifest, nodeId) : undefined
+  const structure = nodeId !== undefined ? findStructure(manifest, nodeId) : undefined
 
-  const wrapIds = nodeId !== undefined && !isEnd ? wrapSelectionIds(selectedStepIds, nodeId) : ([] as string[])
+  const wrapIds = nodeId !== undefined ? wrapSelectionIds(selectedStepIds, nodeId) : ([] as string[])
   const wrapIf = wrapIds.length > 0 ? wrapSteps(manifest, wrapIds, "if") : undefined
   const wrapParallel = wrapIds.length > 0 ? wrapSteps(manifest, wrapIds, "parallel") : undefined
   const wrapLoop = wrapIds.length > 0 ? wrapSteps(manifest, wrapIds, "loop") : undefined

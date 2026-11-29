@@ -7,7 +7,6 @@ import {
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
-  endMarkerId,
   type ReactFlowEdge,
 } from "./types.js"
 
@@ -69,7 +68,6 @@ interface LoopScope {
   bodyStepIds: Set<string>
   startOrder: number
   endOrder: number
-  endNodeId: string
 }
 
 interface StepPlacement {
@@ -113,7 +111,6 @@ function walkPlacements(nodes: Node[], state: WalkState): void {
         bodyStepIds: new Set(bodySteps.map((step) => step.id)),
         startOrder,
         endOrder: startOrder,
-        endNodeId: endMarkerId(node.id, "loop"),
       }
       state.loopById.set(node.id, scope)
       state.loopStack.push(node.id)

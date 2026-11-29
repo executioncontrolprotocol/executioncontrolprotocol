@@ -38,7 +38,7 @@ test.describe("control node editing", () => {
 
   test("Core menu lists control node and transform", async ({ page }) => {
     await open(page, branchPath)
-    await page.locator(".react-flow__pane").click({ button: "right" })
+    await page.locator(".react-flow__pane").click({ button: "right", position: { x: 40, y: 40 } })
     await expect(page.getByTestId("capability-menu")).toBeVisible()
     await expect(page.getByTestId("capability-menu-group-core")).toBeVisible()
     await expect(page.getByTestId(`capability-menu-item-${CONTROL_NODE_ENTRY_ID}`)).toBeVisible()
@@ -47,7 +47,7 @@ test.describe("control node editing", () => {
 
   test("add control node from Core menu", async ({ page }) => {
     await open(page, branchPath)
-    await page.locator(".react-flow__pane").click({ button: "right" })
+    await page.locator(".react-flow__pane").click({ button: "right", position: { x: 40, y: 40 } })
     await expect(page.getByTestId("capability-menu")).toBeVisible()
     await page.getByTestId(`capability-menu-item-${CONTROL_NODE_ENTRY_ID}`).click()
     await expect.poll(() => readFileSync(branchPath, "utf8").includes('"type": "if"'), { timeout: 15_000 }).toBe(true)

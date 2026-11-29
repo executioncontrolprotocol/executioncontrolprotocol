@@ -7,10 +7,9 @@ import {
   executionToReactFlow,
   EXECUTION_ACCEPTS_NODE_ID,
   EMPTY_INPUT_PORT_ID,
-  endMarkerId,
+  flowEdges,
+  joinTargetIds,
   LOOP_ITEMS_HANDLE,
-  IF_THEN_HANDLE,
-  type ReactFlowTunnelData,
 } from "../../src/graph/index.js"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -22,100 +21,76 @@ function loadPattern(name: string): ExecutionManifest {
 }
 
 describe("executionToReactFlow", () => {
-  it.each(patternNames)("%s publishes data branches only", (name) => {
+  it.each(patternNames)("%s publishes data branches and derived flow lines only", (name) => {
     const doc = executionToReactFlow(loadPattern(name))
     expect(doc.nodes.length).toBeGreaterThan(0)
-    expect(doc.edges.every((edge) => edge.data.kind === "data")).toBe(true)
-  })
-  it("encodes pattern branch with if node and data edges only", () => {
-    const doc = executionToReactFlow(loadPattern("branch.ecp.json"))
-    expect(doc.nodes.some((n) => n.type === "ecp-if" && n.id === "by-tier")).toBe(true)
-    expect(doc.edges.every((e) => e.data.kind === "data")).toBe(true)
-    expect(doc.edges.some((e) => e.target === "start" && e.source === EXECUTION_ACCEPTS_NODE_ID)).toBe(true)
-    expect(doc.edges.some((e) => e.targetHandle === IF_THEN_HANDLE)).toBe(false)
+    expect(doc.edges.every((edge) => edge.data.kind === "data" || edge.data.kind === "flow")).toBe(true)
   })
 
-  it("encodes foreach loop with end node and items port", () => {
+  it("encodes the branch pattern with an if node, data edges and flow lines", () => {
+    const doc = executionToReactFlow(loadPattern("branch.ecp.json"))
+    expect(doc.nodes.some((n) => n.type === "ecp-if" && n.id === "by-tier")).toBe(true)
+    expect(doc.edges.some((e) => e.data.kind === "data" && e.target === "start" && e.source === EXECUTION_ACCEPTS_NODE_ID)).toBe(true)
+    // Flow lines never land on a data handle and data lines never land on a flow handle.
+    for (const edge of doc.edges) {
+      const flow = edge.data.kind === "flow"
+      expect(String(edge.targetHandle).startsWith("flow-")).toBe(flow)
+    }
+    expect(doc.edges.some((e) => e.source === "by-tier" && e.sourceHandle === "flow-then" && e.target === "gold-offer")).toBe(true)
+    expect(doc.edges.some((e) => e.source === "by-tier" && e.sourceHandle === "flow-else" && e.target === "by-tier-silver")).toBe(true)
+  })
+
+  it("encodes the foreach loop as one node with an items port and a flow-each line", () => {
     const doc = executionToReactFlow(loadPattern("loop-foreach.ecp.json"))
     const loop = doc.nodes.find((n) => n.type === "ecp-loop")
     expect(loop).toBeDefined()
-    expect(doc.nodes.some((n) => n.id === endMarkerId(loop!.id, "loop"))).toBe(true)
-    expect(doc.edges.some((e) => e.targetHandle === LOOP_ITEMS_HANDLE)).toBe(true)
-    const end = doc.nodes.find((n) => n.id === endMarkerId(loop!.id, "loop"))!
-    expect((end.data as { label: string }).label).toBe("end loop")
+    expect(doc.edges.some((e) => e.data.kind === "data" && e.targetHandle === LOOP_ITEMS_HANDLE)).toBe(true)
+    expect(doc.edges.some((e) => e.source === loop!.id && e.sourceHandle === "flow-each" && e.target === "greet")).toBe(true)
+    expect(doc.nodes.some((n) => n.id.startsWith("end:"))).toBe(false)
   })
 
-  it("encodes parallel with start node, end node, and tunnels", () => {
+  it("encodes parallel with one flow path line per path", () => {
     const doc = executionToReactFlow(loadPattern("parallel.ecp.json"))
     const parallel = doc.nodes.find((n) => n.type === "ecp-parallel")
     expect(parallel).toBeDefined()
-    expect(doc.nodes.some((n) => n.id === endMarkerId(parallel!.id, "path-1"))).toBe(true)
-    expect(doc.nodes.some((n) => n.id === endMarkerId(parallel!.id, "path-2"))).toBe(true)
-    expect(doc.nodes.some((n) => n.type === "ecp-tunnel")).toBe(true)
-    expect(doc.edges.every((e) => e.data.kind === "data")).toBe(true)
+    const handles = doc.edges.filter((e) => e.source === parallel!.id).map((e) => e.sourceHandle)
+    expect(handles).toEqual(["flow-path-1", "flow-path-2", "flow-path-3"])
+    expect(doc.nodes.some((n) => n.type === "ecp-tunnel" || n.type === "ecp-end")).toBe(false)
   })
 
-  it.each(patternNames)("%s tunnels expose member nodes", (name) => {
+  it.each(patternNames)("%s has only the five node types, unique ids, and no tunnels or end markers", (name) => {
     const doc = executionToReactFlow(loadPattern(name))
-    const tunnels = doc.nodes.filter((n) => n.type === "ecp-tunnel")
-    for (const tunnel of tunnels) {
-      const data = tunnel.data as ReactFlowTunnelData
-      expect(data.structureId.length).toBeGreaterThan(0)
-      expect(data.memberNodeIds.length).toBeGreaterThan(0)
-      expect(tunnel.id.startsWith("ecp:tunnel:")).toBe(true)
-      if (data.tunnelKind === "loop") {
-        expect(data.memberNodeIds).toContain(endMarkerId(data.structureId, "loop"))
-        expect(data.controlNodeId).toBe(data.structureId)
-      }
-      if (data.tunnelKind === "then" || data.tunnelKind === "else") {
-        expect(data.memberNodeIds).not.toContain(endMarkerId(data.structureId, data.tunnelKind))
-        expect(data.controlNodeId).toBe(data.structureId)
-        expect(data.endNodeId).toBe(endMarkerId(data.structureId, data.tunnelKind))
-      }
-      if (data.tunnelKind === "path") {
-        const pathN = data.label.replace(/^path /, "")
-        expect(data.endNodeId).toBe(endMarkerId(data.structureId, `path-${pathN}`))
-      }
-      if (data.tunnelKind === "path") {
-        expect(data.label.startsWith("path ")).toBe(true)
-      }
+    for (const node of doc.nodes) {
+      expect(["ecp-step", "ecp-io", "ecp-loop", "ecp-if", "ecp-parallel"]).toContain(node.type)
+      expect(node.id.startsWith("ecp:tunnel:") || node.id.startsWith("end:")).toBe(false)
+    }
+    expect(new Set(doc.nodes.map((n) => n.id)).size).toBe(doc.nodes.length)
+  })
+
+  it.each(patternNames)("%s flags exactly the join targets of flowEdges on the nodes", (name) => {
+    const manifest = loadPattern(name)
+    const doc = executionToReactFlow(manifest)
+    const joins = joinTargetIds(flowEdges(manifest))
+    for (const node of doc.nodes) {
+      const flagged = (node.data as { flowJoinTarget?: boolean }).flowJoinTarget === true
+      expect(flagged, node.id).toBe(joins.has(node.id))
     }
   })
 
-  it("branch pattern if tunnel uses then and else ids", () => {
+  it("branch pattern: both sides of the first if are on the document and the if has no join before done", () => {
     const doc = executionToReactFlow(loadPattern("branch.ecp.json"))
-    const then = doc.nodes.find((n) => n.id === "ecp:tunnel:by-tier:then")
-    const elseTunnel = doc.nodes.find((n) => n.id === "ecp:tunnel:by-tier:else")
-    expect(then).toBeDefined()
-    expect(elseTunnel).toBeDefined()
-    const data = then!.data as ReactFlowTunnelData
-    expect(data.tunnelKind).toBe("then")
-    expect(data.memberNodeIds).toContain("gold-offer")
-    expect(data.memberNodeIds).not.toContain("by-tier")
-    expect(data.memberNodeIds).not.toContain(endMarkerId("by-tier", "then"))
-    expect(data.memberNodeIds).not.toContain(endMarkerId("by-tier", "else"))
+    const ids = doc.nodes.map((n) => n.id)
+    expect(ids).toEqual(expect.arrayContaining(["by-tier", "gold-offer", "by-tier-silver", "silver-offer", "default-offer", "done"]))
+    const joinTargets = joinTargetIds(flowEdges(loadPattern("branch.ecp.json")))
+    expect(joinTargets).toEqual(new Set(["done"]))
   })
 
-  it("loop-foreach pattern emits loop tunnel wrapping end", () => {
-    const doc = executionToReactFlow(loadPattern("loop-foreach.ecp.json"))
-    const loop = doc.nodes.find((n) => n.type === "ecp-loop")!
-    const tunnel = doc.nodes.find((n) => n.id === `ecp:tunnel:${loop.id}:loop`)!
-    const data = tunnel.data as ReactFlowTunnelData
-    expect(data.memberNodeIds).toContain(loop.id)
-    expect(data.memberNodeIds).toContain(endMarkerId(loop.id, "loop"))
-  })
-
-  it("if-in-loop nests if tunnels inside loop tunnel and labels ends", () => {
-    const doc = executionToReactFlow(loadPattern("if-in-loop.ecp.json"))
-    const loopTunnel = doc.nodes.find((n) => n.id === "ecp:tunnel:each-order:loop")
-    const thenTunnel = doc.nodes.find((n) => n.id === "ecp:tunnel:express:then")
-    const elseTunnel = doc.nodes.find((n) => n.id === "ecp:tunnel:express:else")
-    expect(loopTunnel && thenTunnel && elseTunnel).toBeTruthy()
-    expect(doc.nodes.some((n) => n.id === endMarkerId("express", "then"))).toBe(true)
-    expect(doc.nodes.some((n) => n.id === endMarkerId("express", "else"))).toBe(true)
-    expect(doc.nodes.some((n) => n.id === endMarkerId("each-order", "loop"))).toBe(true)
-    const ends = doc.nodes.filter((n) => n.type === "ecp-end")
-    expect(ends.map((n) => (n.data as { label: string }).label).sort()).toEqual(["end else", "end loop", "end then"])
+  it("places every node of a pattern at distinct positions", () => {
+    for (const name of patternNames) {
+      const doc = executionToReactFlow(loadPattern(name))
+      const seen = new Set(doc.nodes.map((n) => `${n.position.x}:${n.position.y}`))
+      expect(seen.size, name).toBe(doc.nodes.length)
+    }
   })
 
   it("if-in-loop ship merge port shows two branches; notify input is array across loop", () => {
@@ -148,18 +123,20 @@ describe("executionToReactFlow", () => {
     expect(port?.refBranchCount).toBe(2)
   })
 
-  it("if with empty else still draws else tunnel and both end markers", () => {
+  it("if with a missing else still draws an else line and no end markers", () => {
     const manifest: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
       version: "2.0",
-      steps: [{ type: "if", id: "solo", expression: "true", then: [{ id: "t", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }] }],
+      steps: [
+        { type: "if", id: "solo", expression: "true", then: [{ id: "t", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" } }] },
+        { id: "after", uses: "@executioncontrolprotocol/test.echo", input: { value: "y" } },
+      ],
     }
     const doc = executionToReactFlow(manifest)
-    expect(doc.nodes.some((n) => n.id === "ecp:tunnel:solo:else")).toBe(true)
-    expect(doc.nodes.some((n) => n.id === endMarkerId("solo", "then"))).toBe(true)
-    expect(doc.nodes.some((n) => n.id === endMarkerId("solo", "else"))).toBe(true)
-    const endElse = doc.nodes.find((n) => n.id === endMarkerId("solo", "else"))!
-    expect((endElse.data as { label: string }).label).toBe("end else")
+    expect(doc.edges.some((e) => e.source === "solo" && e.sourceHandle === "flow-else" && e.target === "after")).toBe(true)
+    expect(doc.nodes.some((n) => n.id.startsWith("end:") || n.id.startsWith("ecp:tunnel:"))).toBe(false)
+    const after = doc.nodes.find((n) => n.id === "after")!
+    expect((after.data as { flowJoinTarget?: boolean }).flowJoinTarget).toBe(true)
   })
 
   it("if and parallel control nodes include an empty input port", () => {
@@ -189,13 +166,12 @@ describe("executionToReactFlow", () => {
     expect(inputs.some((port) => port.id === EMPTY_INPUT_PORT_ID)).toBe(true)
   })
 
-  it("literal-only steps may have no data edges", () => {
+  it("literal-only steps have no data edges but still have flow lines", () => {
     const manifest = loadPattern("branch.ecp.json")
     const doc = executionToReactFlow(manifest)
-    const literalOnly = doc.nodes.find((n) => n.id === "gold-offer" || n.id === "default-offer")
-    if (literalOnly) {
-      const hasEdge = doc.edges.some((e) => e.source === literalOnly.id || e.target === literalOnly.id)
-      expect(hasEdge).toBe(false)
-    }
+    const literalOnly = doc.nodes.find((n) => n.id === "gold-offer")!
+    const touching = doc.edges.filter((e) => e.source === literalOnly.id || e.target === literalOnly.id)
+    expect(touching.length).toBeGreaterThan(0)
+    expect(touching.every((e) => e.data.kind === "flow")).toBe(true)
   })
 })

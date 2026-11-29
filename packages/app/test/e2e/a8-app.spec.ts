@@ -185,13 +185,14 @@ test.describe("A8 App", () => {
     await openPath(page, harness.typedPath)
     const step = page.getByTestId("ecp-step-bounded")
     await expect(step).toBeVisible()
-    await expect(step).toContainText("text:string", { timeout: 10_000 })
-    await expect(step).not.toContainText("text:unknown")
+    await expect(step).toContainText("text: string", { timeout: 10_000 })
+    await expect(step).not.toContainText("text: unknown")
   })
 
   test("parallel execution shows start node label without edge clipping", async ({ page }) => {
     await openPath(page, harness.parallelPath)
-    await expect(page.locator('[data-testid^="ecp-tunnel-prepare-path"]').first()).toBeVisible()
+    await expect(page.getByTestId("ecp-flow-edge-flow:prepare:flow-path-1:left")).toBeAttached()
+    await expect(page.getByTestId("ecp-flow-edge-flow:prepare:flow-path-2:right")).toBeAttached()
     const start = page.getByTestId("ecp-parallel-prepare")
     await expect(start).toBeVisible()
     await expect(start).toContainText("Prepare both sides in parallel for the pipeline")

@@ -15,7 +15,7 @@ JSONata) reshape data between steps. Control flow is made of nodes: an `if` deci
 | `psd-artboards-renditions/` | `plugin-azure-blob-storage`, `plugin-adobe-firefly-services`, `plugin-jsonata` (deterministic: reflow a PSD into new artboards, one JPEG per artboard found by layer type) |
 | `weekly-brief/` | `plugin-anthropic` |
 | `branch-loop/` | `plugin-test` |
-| `patterns/` | `plugin-test` (`if`, parallel, `for` / `forEach` loops, nested tunnels) |
+| `patterns/` | `plugin-test` (`if`, parallel, `for` / `forEach` loops, nested sides and paths) |
 | `dogfood-reshape/` | Core transform walkthrough |
 | `dogfood-photo/` | `plugin-azure-blob-storage` |
 | `dogfood-caption/` | `plugin-anthropic` |

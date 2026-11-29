@@ -14,7 +14,7 @@ import {
   placementManifestForDetachedConnect,
 } from "../../src/graph/connection-edit.js"
 import { EXECUTION_ACCEPTS_NODE_ID } from "../../src/graph/io-from-schema.js"
-import { LOOP_COUNT_HANDLE, LOOP_ITEM_HANDLE, LOOP_ITEMS_HANDLE, endMarkerId } from "../../src/graph/types.js"
+import { LOOP_COUNT_HANDLE, LOOP_ITEM_HANDLE, LOOP_ITEMS_HANDLE } from "../../src/graph/types.js"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const validDir = path.resolve(here, "../../../../fixtures/manifests/valid")
@@ -119,7 +119,7 @@ describe("connectInputAndAttach", () => {
     expect(c?.input?.value).toEqual({ $ref: "state.row" })
   })
 
-  it("places a detached step after the loop when dragging from the end node shell", () => {
+  it("refuses a detached drop from an unknown source node", () => {
     const base: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
       version: "2.0",
@@ -135,11 +135,10 @@ describe("connectInputAndAttach", () => {
       ],
       detached: [{ id: "C", uses: echo, as: "C" }],
     }
-    const placed = placementManifestForDetachedConnect(base, endMarkerId("rows", "loop"), "results", "C")
-    expect(placed?.steps.map((node) => node.id)).toEqual(["rows", "C"])
+    expect(placementManifestForDetachedConnect(base, "ecp:no-such-node", "results", "C")).toBeUndefined()
     expect(
       connectInputAndAttach(base, {
-        sourceNodeId: endMarkerId("rows", "loop"),
+        sourceNodeId: "ecp:no-such-node",
         sourceHandle: "results",
         targetStepId: "C",
         targetHandle: "value",

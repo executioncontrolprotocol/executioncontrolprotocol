@@ -14,18 +14,13 @@ import {
   deleteConnector,
   deleteSelection,
   executionToReactFlow,
-  IF_ELSE_HANDLE,
-  IF_THEN_HANDLE,
-  isEndNodeSelection,
   LOOP_COUNT_HANDLE,
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
-  endMarkerId,
-  loopIdFromEndMarker,
+  FLOW_DO_HANDLE,
   portOnDocument,
   removeStructure,
-  STRUCTURE_EDIT_DELETE_END,
   STRUCTURE_EDIT_PARALLEL_MIN,
   wrapSteps,
   type AddStepPlacement,
@@ -33,6 +28,7 @@ import {
   type StructureEditResult,
 } from "../../src/graph/index.js"
 import { EXECUTION_ACCEPTS_NODE_ID, EXECUTION_RETURNS_NODE_ID } from "../../src/graph/io-from-schema.js"
+import { IF_ELSE_HANDLE, IF_THEN_HANDLE } from "../../src/graph/types.js"
 import { locateNode } from "../../src/graph/manifest-walk.js"
 import { sourceVisibleTo } from "../../src/graph/read-order.js"
 
@@ -252,14 +248,14 @@ describe("read order for start nodes and ends", () => {
 
   it("a step is readable by the nodes after it", () => {
     const base = graph()
-    for (const reader of ["gate", "fan", "lp", endMarkerId("lp", "loop"), "last"]) {
+    for (const reader of ["gate", "fan", "lp", "last"]) {
       expect(visible(base, "src", "output", reader)).toBe(true)
     }
   })
 
   it("a step is not readable by the nodes before it", () => {
     const base = graph()
-    for (const reader of ["src", "gate", "fan", "lp", endMarkerId("lp", "loop")]) {
+    for (const reader of ["src", "gate", "fan", "lp"]) {
       expect(visible(base, "last", "output", reader)).toBe(false)
     }
   })
@@ -278,7 +274,7 @@ describe("read order for start nodes and ends", () => {
 
   it("Inputs are readable by every node", () => {
     const base = graph()
-    for (const reader of ["src", "gate", "yes", "fan", "lp", "body", endMarkerId("lp", "loop"), "last"]) {
+    for (const reader of ["src", "gate", "yes", "fan", "lp", "body", "last"]) {
       expect(visible(base, EXECUTION_ACCEPTS_NODE_ID, "mode", reader)).toBe(true)
     }
   })
@@ -408,28 +404,9 @@ describe("deleting a start node and an end", () => {
     }
   })
 
-  it("refuses to delete a loop end and says why", () => {
-    const endId = endMarkerId("lp", "loop")
-    expect(deleteSelection(graph(), { kind: "end", endNodeId: endId }, false)).toMatchObject({
-      ok: false,
-      reason: STRUCTURE_EDIT_DELETE_END,
-    })
-    expect(STRUCTURE_EDIT_DELETE_END).toBe("Delete the control node instead")
-  })
-
   it("does nothing while a run is shown", () => {
     expect(deleteSelection(graph(), { kind: "structure", structureId: "gate" }, true)).toBeUndefined()
     expect(deleteSelection(graph(), { kind: "none" }, false)).toBeUndefined()
-  })
-
-  it("tells control end nodes from other ids", () => {
-    const base = graph()
-    expect(isEndNodeSelection(base, endMarkerId("lp", "loop"))).toBe(true)
-    expect(isEndNodeSelection(base, endMarkerId("gate", "then"))).toBe(true)
-    expect(isEndNodeSelection(base, "lp")).toBe(false)
-    expect(isEndNodeSelection(base, "ghost")).toBe(false)
-    expect(loopIdFromEndMarker(endMarkerId("lp", "loop"))).toBe("lp")
-    expect(loopIdFromEndMarker("lp")).toBeUndefined()
   })
 })
 
@@ -536,8 +513,8 @@ describe("ports of start nodes and ends on the document", () => {
   it("finds path ports on parallel and loop ports on the document", () => {
     const doc = executionToReactFlow(graph())
     expect(portOnDocument(doc, "gate", IF_THEN_HANDLE, "output")).toBeUndefined()
-    expect(portOnDocument(doc, "fan", "path-1", "output")?.id).toBe("path-1")
-    expect(portOnDocument(doc, endMarkerId("lp", "loop"), "value", "input")).toBeUndefined()
+    expect(portOnDocument(doc, "fan", "path-1", "output")).toBeUndefined()
+    expect(portOnDocument(doc, "fan", "flow-path-1", "output")).toBeUndefined()
     expect(portOnDocument(doc, "lp", LOOP_ITEMS_HANDLE, "input")?.id).toBe(LOOP_ITEMS_HANDLE)
   })
 
@@ -549,12 +526,12 @@ describe("ports of start nodes and ends on the document", () => {
     expect(portOnDocument(doc, "fan", "doc", "input")).toBeUndefined()
   })
 
-  it("keeps loop end nodes on the canvas without data ports", () => {
+  it("has no end node on the canvas for a loop, and flow ports are not data ports", () => {
     const doc = executionToReactFlow(graph())
-    const end = doc.nodes.find((node) => node.id === endMarkerId("lp", "loop"))
-    expect(end?.type).toBe("ecp-end")
-    expect(portOnDocument(doc, endMarkerId("lp", "loop"), "value", "input")).toBeUndefined()
-    expect(portOnDocument(doc, endMarkerId("lp", "loop"), "repeat", "input")).toBeUndefined()
+    expect(doc.nodes.some((node) => node.id.startsWith("end:") || (node.type as string) === "ecp-end")).toBe(false)
+    expect(portOnDocument(doc, "lp", "flow-each", "output")).toBeUndefined()
+    expect(portOnDocument(doc, "lp", "flow-then", "output")).toBeUndefined()
+    expect(portOnDocument(doc, "src", "flow-do", "input")).toBeUndefined()
   })
 
   it("does not find a port the node does not have", () => {
@@ -570,7 +547,7 @@ describe("ports of start nodes and ends on the document", () => {
     const refusalOf = (source: string, sourceHandle: string, target: string, targetHandle: string): string | undefined =>
       dataConnectionRefusal(base, doc, { source, target, sourceHandle, targetHandle })
     expect(refusalOf("src", "output", "gate", "mode")).toBeUndefined()
-    expect(refusalOf("body", "output", endMarkerId("lp", "loop"), "value")).toBe(CONNECTION_EDIT_HANDLE)
+    expect(refusalOf("body", "output", "gate", FLOW_DO_HANDLE)).toBe(CONNECTION_EDIT_HANDLE)
     expect(refusalOf("last", "output", "gate", "mode")).toBe(CONNECTION_EDIT_ORDER)
     expect(refusalOf("src", "output", "gate", "nope")).toBe(CONNECTION_EDIT_HANDLE)
     expect(refusalOf("gate", IF_THEN_HANDLE, "gate", "mode")).toBe(CONNECTION_EDIT_HANDLE)

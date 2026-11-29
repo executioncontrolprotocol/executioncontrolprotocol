@@ -8,7 +8,6 @@ import {
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   PARALLEL_PATH_HANDLE_PREFIX,
-  endMarkerId,
 } from "./types.js"
 
 /**
@@ -53,7 +52,7 @@ interface StructureBounds {
 }
 
 interface WalkIndex {
-  /** Every reader by React Flow node id: steps, `if`, `parallel`, loops (the driver) and `end:<loopId>`. */
+  /** Every reader by React Flow node id: steps, `if`, `parallel`, and loops (the driver). */
   readers: Map<string, StepWalkEntry>
   structures: Map<string, StructureBounds>
 }
@@ -75,11 +74,6 @@ export function walkIndex(nodes: Node[]): WalkIndex {
         steps.set(node.id, { order: startOrder, enclosingLoopStack: [...loopStack], scope: [...scope] })
         walk(node.steps, [...scope, loopScope], [...loopStack, node.id])
         const endOrder = order++
-        steps.set(endMarkerId(node.id, "loop"), {
-          order: endOrder,
-          enclosingLoopStack: [...loopStack, node.id],
-          scope: [...scope, loopScope],
-        })
         structures.set(node.id, {
           id: node.id,
           kind: "loop",
@@ -144,7 +138,7 @@ function insideBand(reader: StepWalkEntry, structureId: string, match: (segment:
 
 /**
  * Whether `source` state is visible when read by `targetStepId` under L3 scope rules. The reader is any node that has
- * input ports: a step, an `if`, a `parallel`, a loop (its driver) or a loop `end` (`end:<loopId>`).
+ * input ports: a step, an `if`, a `parallel`, or a loop (its driver).
  * @category App
  */
 export function sourceVisibleTo(
@@ -216,7 +210,7 @@ export const CONNECTION_EDIT_HANDLE = "That port cannot be connected"
  * @category App
  */
 /**
- * Scope chain for a reader node id (step, control, loop, or end marker).
+ * Scope chain for a reader node id (step, control or loop).
  * @category App
  */
 export function readerScope(manifest: { steps: Node[] }, readerId: string): ScopeSegment[] | undefined {

@@ -5,7 +5,7 @@ import type { ExecutionManifest } from "@executioncontrolprotocol/protocol"
 import { describe, expect, it } from "vitest"
 import {
   executionToReactFlow,
-  endMarkerId,
+  flowEdges,
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
@@ -25,11 +25,13 @@ function load(name: string): ExecutionManifest {
 }
 
 describe("executionToReactFlow pattern examples", () => {
-  it.each(patternNames)("%s encodes without structural edges", (name) => {
-    const doc = executionToReactFlow(load(name))
+  it.each(patternNames)("%s encodes data branches and derived flow lines only", (name) => {
+    const manifest = load(name)
+    const doc = executionToReactFlow(manifest)
     expect(doc.nodes.length).toBeGreaterThan(0)
-    expect(doc.edges.every((e) => e.data.kind === "data")).toBe(true)
-    expect(doc.edges.every((e) => e.data.kind === "data")).toBe(true)
+    expect(doc.edges.every((e) => e.data.kind === "data" || e.data.kind === "flow")).toBe(true)
+    expect(doc.edges.filter((e) => e.data.kind === "flow").map((e) => e.id)).toEqual(flowEdges(manifest).map((e) => e.id))
+    expect(doc.nodes.every((n) => ["ecp-step", "ecp-io", "ecp-loop", "ecp-if", "ecp-parallel"].includes(n.type))).toBe(true)
   })
 
   it("for loop exposes count but not item ports", () => {
@@ -43,13 +45,13 @@ describe("executionToReactFlow pattern examples", () => {
     expect(data.outputs.some((p) => p.id === LOOP_INDEX_HANDLE)).toBe(true)
   })
 
-  it("nested-foreach-branch has end nodes and containers", () => {
+  it("nested-foreach-branch has one node per structure and no end markers or tunnels", () => {
     const doc = executionToReactFlow(load("nested-foreach-branch.ecp.json"))
     const loops = doc.nodes.filter((n) => n.type === "ecp-loop")
-    for (const loop of loops) {
-      expect(doc.nodes.some((n) => n.id === endMarkerId(loop.id, "loop"))).toBe(true)
-    }
-    expect(doc.nodes.filter((n) => n.type === "ecp-tunnel").length).toBeGreaterThan(0)
+    expect(loops.length).toBeGreaterThan(0)
+    const ids = doc.nodes.map((n) => n.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids.some((id) => id.startsWith("end:") || id.startsWith("ecp:tunnel:"))).toBe(false)
   })
 
   it("nested-parallel renders parallel start nodes", () => {

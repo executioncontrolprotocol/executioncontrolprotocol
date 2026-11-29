@@ -39,19 +39,44 @@ test.describe("Graph nodes (no structural edge labels)", () => {
     await expect(page.getByTestId("workspace")).toHaveAttribute("data-version", /.+/, { timeout: 30_000 })
   }
 
-  test("nested parallel renders tunnels and no structural edge labels", async ({ page }) => {
+  test("nested parallel draws flow lines, with no rail, tunnels or end markers", async ({ page }) => {
     await open(page, nestedParallelPath)
-    const doc = executionToReactFlow(JSON.parse(readFileSync(nestedParallelSource, "utf8")) as ExecutionManifest)
-    expect(doc.edges.every((edge) => edge.data.kind === "data")).toBe(true)
-    await expect(page.locator('[data-testid^="ecp-tunnel-"]').first()).toBeVisible({ timeout: 15_000 })
+    const manifest = JSON.parse(readFileSync(nestedParallelSource, "utf8")) as ExecutionManifest
+    const doc = executionToReactFlow(manifest)
+    expect(doc.edges.every((edge) => edge.data.kind === "data" || edge.data.kind === "flow")).toBe(true)
+    await expect(page.getByTestId("ecp-flow-edge-flow:work:flow-path-1:depth")).toBeAttached({ timeout: 15_000 })
+    await expect(page.getByTestId("ecp-flow-edge-flow:work:flow-path-2:each-file")).toBeAttached()
+    await expect(page.getByTestId("ecp-flow-edge-flow:file-checks:flow-path-2:scan")).toBeAttached()
+    await expect(page.locator('[data-testid^="ecp-tunnel-"], [data-testid^="ecp-end-"], [data-testid="ecp-rail-layer"]')).toHaveCount(0)
   })
 
-  test("nested foreach-branch renders loop end nodes", async ({ page }) => {
+  test("nested foreach-branch draws each, then and join lines for the loop", async ({ page }) => {
     await open(page, nestedForeachPath)
-    await expect(page.locator('[data-testid^="ecp-end-"]').first()).toBeVisible({ timeout: 15_000 })
+    const flow = executionToReactFlow(JSON.parse(readFileSync(nestedForeachSource, "utf8")) as ExecutionManifest).edges.filter(
+      (edge) => edge.data.kind === "flow",
+    )
+    expect(flow.some((edge) => edge.sourceHandle === "flow-each")).toBe(true)
+    const each = flow.find((edge) => edge.sourceHandle === "flow-each")!
+    await expect(page.getByTestId(`ecp-flow-edge-${each.id}`)).toBeAttached({ timeout: 15_000 })
+    await expect(page.locator('[data-testid^="ecp-end-"]')).toHaveCount(0)
   })
 
-  test("if-in-loop: Ship input merges both branch picks; Notify reads after loop", async ({ page }) => {
+  test("a step shows FLOW then DATA sections with its handles", async ({ page }) => {
+    await open(page, ifInLoopPath)
+    const ship = page.getByTestId("ecp-step-ship")
+    await expect(ship).toBeVisible({ timeout: 15_000 })
+    await expect(ship.getByTestId("ecp-flow-ship")).toContainText("do")
+    await expect(ship.getByTestId("ecp-flow-ship")).toContainText("then")
+    await expect(ship.getByTestId("ecp-data-ship")).toBeVisible()
+    const flowBox = await ship.getByTestId("ecp-flow-ship").boundingBox()
+    const dataBox = await ship.getByTestId("ecp-data-ship").boundingBox()
+    expect(flowBox && dataBox).toBeTruthy()
+    expect(flowBox!.y).toBeLessThan(dataBox!.y)
+    // ship is a join target: its do handle is drawn as a join.
+    await expect(ship.getByTestId("ecp-flow-ship")).toContainText("(join)")
+  })
+
+  test("if-in-loop: flow lines run from each if side to Ship; Ship merges both picks; Notify reads after the loop", async ({ page }) => {
     await open(page, ifInLoopPath)
     const manifest = JSON.parse(readFileSync(ifInLoopSource, "utf8")) as ExecutionManifest
     const doc = executionToReactFlow(manifest)
@@ -69,46 +94,34 @@ test.describe("Graph nodes (no structural edge labels)", () => {
     const ids = await page.locator(".react-flow__edge").evaluateAll((els) =>
       els.map((el) => el.getAttribute("data-id") ?? ""),
     )
-    expect(ids.some((id) => id.includes("pick-fast") && id.includes("ship"))).toBe(true)
-    expect(ids.some((id) => id.includes("pick-standard") && id.includes("ship"))).toBe(true)
-    expect(ids.some((id) => id.includes("ship") && id.includes("notify"))).toBe(true)
-    const layer = page.getByTestId("ecp-rail-layer")
-    await expect(layer.getByTestId("ecp-side-label-express-then")).toHaveText("then")
-    await expect(layer.getByTestId("ecp-side-label-express-else")).toHaveText("else")
-    await expect(page.getByTestId("ecp-end-end:express:then")).toContainText("end then")
-    await expect(page.getByTestId("ecp-end-end:express:else")).toContainText("end else")
-    await expect(page.getByTestId("ecp-end-end:each-order:loop")).toContainText("end loop")
-    const rail = layer.getByTestId("ecp-rail-root")
-    await expect(rail).toHaveAttribute("data-kind", "rail")
-    await expect(rail).toHaveAttribute("stroke", "#8b949e")
-    await expect(rail).toHaveAttribute("stroke-width", /^(8[0-9]|9[0-9]|[1-9][0-9]{2,})$/)
-    const loopRect = page.getByTestId("ecp-loop-region-each-order")
-    await expect(loopRect).toHaveAttribute("data-kind", "loop")
-    await expect(loopRect).toHaveAttribute("stroke-dasharray", "7 4")
-    await expect(loopRect).toHaveAttribute("fill", "url(#ecp-loop-stripes)")
-    const thenTube = layer.getByTestId("ecp-side-express-then")
-    const elseTube = layer.getByTestId("ecp-side-express-else")
-    await expect(thenTube).toHaveAttribute("stroke", "#3fb950")
-    await expect(elseTube).toHaveAttribute("stroke", "#f85149")
-    await expect(layer.getByTestId("ecp-join-express-then")).toHaveAttribute("data-kind", "join")
-    await expect(layer.getByTestId("ecp-join-express-else")).toHaveAttribute("data-kind", "join")
-    await expect(layer.getByTestId("ecp-loop-title-each-order")).toHaveText(/↻ For each order/)
-    const endBox = await page.getByTestId("ecp-end-end:express:then").boundingBox()
-    const fastBox = await page.getByTestId("ecp-step-pick-fast").boundingBox()
-    expect(endBox && fastBox).toBeTruthy()
-    const endCy = endBox!.y + endBox!.height / 2
-    const fastCy = fastBox!.y + fastBox!.height / 2
-    expect(endCy).toBeLessThan(fastCy)
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "flow:express:flow-then:pick-fast",
+        "flow:express:flow-else:pick-standard",
+        "flow:pick-fast:flow-then:ship",
+        "flow:pick-standard:flow-then:ship",
+        "flow:each-order:flow-each:express",
+        "flow:each-order:flow-then:notify",
+      ]),
+    )
+    expect(ids.some((id) => id.includes("pick-fast") && id.includes("ship") && !id.startsWith("flow:"))).toBe(true)
+    expect(ids.some((id) => id.includes("ship") && id.includes("notify") && !id.startsWith("flow:"))).toBe(true)
+    // Side tints: green then, red else, indigo loop body; grey for the loop's own then.
+    await expect(page.getByTestId("ecp-flow-edge-flow:express:flow-then:pick-fast")).toHaveAttribute("data-tint", "then")
+    await expect(page.getByTestId("ecp-flow-edge-flow:express:flow-else:pick-standard")).toHaveAttribute("data-tint", "else")
+    await expect(page.getByTestId("ecp-flow-edge-flow:pick-standard:flow-then:ship")).toHaveAttribute("data-tint", "else")
+    await expect(page.getByTestId("ecp-flow-edge-flow:each-order:flow-each:express")).toHaveAttribute("data-tint", "loop")
+    await expect(page.getByTestId("ecp-flow-edge-flow:each-order:flow-then:notify")).toHaveAttribute("data-tint", "sequence")
+    // The then side sits above its if, the else side below it.
+    const fast = await page.getByTestId("ecp-step-pick-fast").boundingBox()
+    const standard = await page.getByTestId("ecp-step-pick-standard").boundingBox()
+    const control = await page.getByTestId("ecp-if-express").boundingBox()
+    expect(fast && standard && control).toBeTruthy()
+    expect(fast!.y + fast!.height / 2).toBeLessThan(control!.y + control!.height / 2)
+    expect(standard!.y + standard!.height / 2).toBeGreaterThan(control!.y + control!.height / 2)
     const shipPort = page.getByTestId("ecp-step-ship").getByText(/value.*\(2 branches\)/)
     await expect(shipPort).toBeVisible()
     const notifyPort = page.getByTestId("ecp-step-notify").getByText(/value:.*\[\]/)
     await expect(notifyPort).toBeVisible()
-    const loopTunnel = await page.getByTestId("ecp-tunnel-each-order-loop").boundingBox()
-    const thenTunnel = await page.getByTestId("ecp-tunnel-express-then").boundingBox()
-    expect(loopTunnel && thenTunnel).toBeTruthy()
-    expect(thenTunnel!.x).toBeGreaterThanOrEqual(loopTunnel!.x - 2)
-    expect(thenTunnel!.y).toBeGreaterThanOrEqual(loopTunnel!.y - 2)
-    expect(thenTunnel!.x + thenTunnel!.width).toBeLessThanOrEqual(loopTunnel!.x + loopTunnel!.width + 2)
-    expect(thenTunnel!.y + thenTunnel!.height).toBeLessThanOrEqual(loopTunnel!.y + loopTunnel!.height + 2)
   })
 })

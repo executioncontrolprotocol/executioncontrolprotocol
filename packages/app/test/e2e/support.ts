@@ -220,7 +220,7 @@ export function appUrl(
 }
 
 /**
- * Click a branch (React Flow edge) on its line. A routed branch bends through its tunnels, so the centre of its bounding
+ * Click a branch (React Flow edge) on its line. A branch is a curve, so the centre of its bounding
  * box isn't always on the line; this clicks the point halfway along the drawn path instead.
  */
 export async function clickBranch(
@@ -228,7 +228,7 @@ export async function clickBranch(
   edge: import("@playwright/test").Locator,
   options: { button?: "left" | "right" } = {},
 ): Promise<void> {
-  // Branches bundled in one tunnel run side by side, so the middle of a branch can sit under a neighbour. Walk the
+  // Branches can run side by side, so the middle of a branch can sit under a neighbour. Walk the
   // path from its middle outwards and click the first point where this branch is the one under the pointer.
   const point = await edge.evaluate((element) => {
     const path = element.querySelector("path.react-flow__edge-interaction") ?? element.querySelector("path")

@@ -9,38 +9,29 @@ import {
   returnsReactFlowNode,
 } from "./io-from-schema.js"
 import { jsonSchemaObjectProperties } from "./json-schema.js"
+import { flowEdges, joinTargetIds } from "./flow-edges.js"
+import { annotateLoopThenDetours, loopsInManifest } from "./loop-then-detour.js"
 import {
-  documentMaxY,
+  documentBounds,
   treeLayoutReactFlowDocument,
   translateDocumentNodes,
-  TREE_END_HEIGHT,
-  TREE_END_WIDTH,
-  TREE_GAP_X,
+  TREE_DETACHED_GAP,
 } from "./tree-layout.js"
-import { alignEndMarkersToBandEdges } from "./rail-geometry.js"
 import { loopsCrossedBetween, typeLabelCrossingLoops } from "./loop-export-type.js"
 import { ensureInputPort, ensureOutputPort, portsForStep } from "./ports-from-schema.js"
 import { refPathsFromValue } from "./markers.js"
 import { portsFromJsonSchemaObject } from "./io-from-schema.js"
-import {
-  computeAllTunnelRects,
-  computeTunnelRect,
-} from "./tunnel-geometry.js"
 import type {
   CapabilitySchemaIndex,
   ReactFlowDocument,
   ReactFlowEdge,
   ReactFlowEncodeOptions,
-  ReactFlowEndData,
   ReactFlowIfData,
   ReactFlowLoopItemsData,
   ReactFlowNode,
   ReactFlowParallelData,
   ReactFlowPort,
   ReactFlowStepData,
-  ReactFlowTunnelData,
-  ReactFlowTunnelKind,
-  TunnelSpec,
 } from "./types.js"
 import {
   EMPTY_INPUT_PORT_ID,
@@ -48,17 +39,12 @@ import {
   LOOP_INDEX_HANDLE,
   LOOP_ITEM_HANDLE,
   LOOP_ITEMS_HANDLE,
-  PARALLEL_PATH_HANDLE_PREFIX,
-  endMarkerId,
-  type EndMarkerSide,
 } from "./types.js"
 
 interface EncodeContext {
   manifest: ExecutionManifest
   capabilitySchemas: CapabilitySchemaIndex | undefined
-  capabilityMeta: Record<string, { contract?: "step"; code?: "script" | "expression" }> | undefined
-  tunnels: TunnelSpec[]
-  tunnelStack: { childTunnelIds: string[] }[]
+  capabilityMeta: Record<string, { contract?: "step"; code?: "script" | "expression"; summary?: string }> | undefined
 }
 
 function withEmptyInputPort(inputs: ReactFlowPort[]): ReactFlowPort[] {
@@ -72,90 +58,25 @@ function stepUsesMultiCardinal(step: StepNode, ctx: EncodeContext): boolean {
   return meta?.contract === "step" && meta?.code === "script"
 }
 
-interface RenderSegment {
-  nodes: ReactFlowNode[]
-  edges: ReactFlowEdge[]
-  entryIds: string[]
-  exitIds: string[]
-}
-
-function tunnelId(structureId: string, kind: ReactFlowTunnelKind, pathIndex?: number): string {
-  if (kind === "path" && pathIndex !== undefined) return `ecp:tunnel:${structureId}:path-${pathIndex + 1}`
-  return `ecp:tunnel:${structureId}:${kind}`
-}
-
-/** Layout-only placeholder id for an empty branch. @category App */
-export function sidePlaceholderId(structureId: string, sideKey: string): string {
-  return `ecp:placeholder:${structureId}:${sideKey}`
-}
-
-function sidePlaceholderNode(structureId: string, sideKey: string): ReactFlowNode {
-  return {
-    id: sidePlaceholderId(structureId, sideKey),
-    type: "ecp-placeholder",
-    position: { x: 0, y: 0 },
-    style: { width: 1, height: 1 },
-    data: { label: "" } satisfies import("./types.js").ReactFlowPlaceholderData,
-  }
-}
-
-function registerTunnel(
-  ctx: EncodeContext,
-  spec: Omit<TunnelSpec, "depth" | "childTunnelIds">,
-): void {
-  const parent = ctx.tunnelStack[ctx.tunnelStack.length - 1]
-  const entry: TunnelSpec = {
-    ...spec,
-    childTunnelIds: [],
-    depth: ctx.tunnelStack.length,
-  }
-  if (parent) parent.childTunnelIds.push(entry.tunnelId)
-  ctx.tunnels.push(entry)
-}
-
-function connectControl(edges: ReactFlowEdge[], fromIds: string[], toIds: string[], prefix: string): void {
-  let i = 0
-  for (const from of fromIds) {
-    for (const to of toIds) {
-      edges.push({ id: `ctrl-${prefix}-${i++}-${from}-${to}`, source: from, target: to, data: { kind: "control" } })
-    }
-  }
-}
-
-function structureLabel(node: IfNode | ParallelNode | LoopNode): string {
-  if (node.label) return node.label
-  if (node.type === "if") return "if"
-  if (node.type === "parallel") return "parallel"
-  if (node.mode === "forEach") return "forEach"
-  return "for"
-}
-
 function loopMode(node: LoopNode): "for" | "forEach" {
   return node.mode
 }
 
-function nodeIdsInSegment(seg: RenderSegment): string[] {
-  return seg.nodes.map((node) => node.id)
-}
-
-function renderStep(node: StepNode, ctx: EncodeContext): RenderSegment {
+function renderStep(node: StepNode, ctx: EncodeContext): ReactFlowNode {
   const ports = portsForStep(node, ctx.capabilitySchemas?.[node.uses])
   if (stepUsesMultiCardinal(node, ctx)) ports.inputs = withEmptyInputPort(ports.inputs)
+  const summary = ctx.capabilityMeta?.[node.uses]?.summary
   const data: ReactFlowStepData = {
     label: node.label ?? node.id,
     uses: node.uses,
+    ...(summary ? { summary } : {}),
     ...(node.as !== undefined ? { as: node.as } : {}),
     ...(node.mode !== undefined ? { mode: node.mode } : {}),
     ...(node.config !== undefined ? { config: node.config } : {}),
     inputs: ports.inputs,
     outputs: ports.outputs,
   }
-  return {
-    nodes: [{ id: node.id, type: "ecp-step", position: { x: 0, y: 0 }, data }],
-    edges: [],
-    entryIds: [node.id],
-    exitIds: [node.id],
-  }
+  return { id: node.id, type: "ecp-step", position: { x: 0, y: 0 }, data }
 }
 
 function ifPorts(node: IfNode): { inputs: ReactFlowPort[]; outputs: ReactFlowPort[] } {
@@ -180,19 +101,15 @@ function ifReactFlowNode(node: IfNode): ReactFlowNode {
     controlKind: "if",
     label: node.label ?? node.id,
     ...(node.expression !== undefined ? { expression: node.expression } : {}),
+    ...(node.expression === undefined && node.script?.source !== undefined ? { script: node.script.source } : {}),
     inputs: ports.inputs,
     outputs: ports.outputs,
   }
   return { id: node.id, type: "ecp-if", position: { x: 0, y: 0 }, data }
 }
 
-function parallelPorts(node: ParallelNode): { inputs: ReactFlowPort[]; outputs: ReactFlowPort[] } {
-  const outputs = node.paths.map((_, index) => ({
-    id: `${PARALLEL_PATH_HANDLE_PREFIX}${index + 1}`,
-    name: `path ${index + 1}`,
-    typeLabel: "unknown",
-  }))
-  return { inputs: [], outputs }
+function parallelPorts(_node: ParallelNode): { inputs: ReactFlowPort[]; outputs: ReactFlowPort[] } {
+  return { inputs: [], outputs: [] }
 }
 
 function parallelReactFlowNode(node: ParallelNode): ReactFlowNode {
@@ -201,6 +118,7 @@ function parallelReactFlowNode(node: ParallelNode): ReactFlowNode {
     controlKind: "parallel",
     label: node.label ?? node.id,
     pathCount: node.paths.length,
+    ...(node.maxConcurrency !== undefined ? { maxConcurrency: node.maxConcurrency } : {}),
     inputs: ports.inputs,
     outputs: ports.outputs,
   }
@@ -232,171 +150,24 @@ function loopReactFlowNode(node: LoopNode): ReactFlowNode {
   return { id: node.id, type: "ecp-loop", position: { x: 0, y: 0 }, data }
 }
 
-function endReactFlowNode(
-  structureId: string,
-  structureKind: ReactFlowEndData["structureKind"],
-  side: EndMarkerSide,
-  label: string,
-): ReactFlowNode {
-  const data: ReactFlowEndData = { structureId, structureKind, side, label }
-  return {
-    id: endMarkerId(structureId, side),
-    type: "ecp-end",
-    position: { x: 0, y: 0 },
-    style: { width: TREE_END_WIDTH, height: TREE_END_HEIGHT },
-    data,
-  }
-}
-
-function renderIf(node: IfNode, ctx: EncodeContext): RenderSegment {
-  const head = ifReactFlowNode(node)
-  const endThen = endReactFlowNode(node.id, "if", "then", "end then")
-  const endElse = endReactFlowNode(node.id, "if", "else", "end else")
-  ctx.tunnelStack.push({ childTunnelIds: [] })
-  const thenSeg = renderNodes(node.then, ctx)
-  const elseSeg = node.else ? renderNodes(node.else, ctx) : { nodes: [], edges: [], entryIds: [], exitIds: [] }
-  const thenIds = nodeIdsInSegment(thenSeg)
-  const elseIds = nodeIdsInSegment(elseSeg)
-  ctx.tunnelStack.pop()
-
-  const placeholderNodes: ReactFlowNode[] = []
-  let thenSideIds = thenIds
-  let elseSideIds = elseIds
-  if (thenIds.length === 0) {
-    const ph = sidePlaceholderNode(node.id, "then")
-    placeholderNodes.push(ph)
-    thenSideIds = [ph.id]
-  }
-  if (elseIds.length === 0) {
-    const ph = sidePlaceholderNode(node.id, "else")
-    placeholderNodes.push(ph)
-    elseSideIds = [ph.id]
-  }
-
-  registerTunnel(ctx, {
-    tunnelId: tunnelId(node.id, "then"),
-    structureId: node.id,
-    tunnelKind: "then",
-    label: "then",
-    controlNodeId: node.id,
-    endNodeId: endMarkerId(node.id, "then"),
-    sideNodeIds: thenSideIds,
-    memberNodeIds: thenSideIds,
-  })
-  registerTunnel(ctx, {
-    tunnelId: tunnelId(node.id, "else"),
-    structureId: node.id,
-    tunnelKind: "else",
-    label: "else",
-    controlNodeId: node.id,
-    endNodeId: endMarkerId(node.id, "else"),
-    sideNodeIds: elseSideIds,
-    memberNodeIds: elseSideIds,
-  })
-
-  const edges = [...thenSeg.edges, ...elseSeg.edges]
-  if (thenSeg.entryIds.length > 0) connectControl(edges, [node.id], thenSeg.entryIds, `if-then-${node.id}`)
-  else connectControl(edges, [node.id], thenSideIds, `if-then-ph-${node.id}`)
-  if (elseSeg.entryIds.length > 0) connectControl(edges, [node.id], elseSeg.entryIds, `if-else-${node.id}`)
-  else if (node.else) connectControl(edges, [node.id], elseSideIds, `if-else-ph-${node.id}`)
-  else connectControl(edges, [node.id], elseSideIds, `if-else-empty-${node.id}`)
-
-  return {
-    nodes: [head, endThen, endElse, ...placeholderNodes, ...thenSeg.nodes, ...elseSeg.nodes],
-    edges,
-    entryIds: [node.id],
-    exitIds: [node.id],
-  }
-}
-
-function renderParallel(node: ParallelNode, ctx: EncodeContext): RenderSegment {
-  const head = parallelReactFlowNode(node)
-  ctx.tunnelStack.push({ childTunnelIds: [] })
-  const endNodes = node.paths.map((_, index) =>
-    endReactFlowNode(node.id, "parallel", `path-${index + 1}`, `end path ${index + 1}`),
-  )
-  const out: RenderSegment = { nodes: [head, ...endNodes], edges: [], entryIds: [node.id], exitIds: [node.id] }
-  node.paths.forEach((path, index) => {
-    const seg = renderNodes(path, ctx)
-    out.nodes.push(...seg.nodes)
-    out.edges.push(...seg.edges)
-    const pathIds = nodeIdsInSegment(seg)
-    const pathKey = `path-${index + 1}` as const
-    let sideIds = pathIds
-    if (pathIds.length === 0) {
-      const ph = sidePlaceholderNode(node.id, pathKey)
-      out.nodes.push(ph)
-      sideIds = [ph.id]
+function renderNodes(nodes: readonly Node[], ctx: EncodeContext): ReactFlowNode[] {
+  const out: ReactFlowNode[] = []
+  for (const node of nodes) {
+    if (isStepNode(node)) {
+      out.push(renderStep(node, ctx))
+    } else if (node.type === "if") {
+      out.push(ifReactFlowNode(node), ...renderNodes(node.then, ctx), ...renderNodes(node.else ?? [], ctx))
+    } else if (node.type === "parallel") {
+      out.push(parallelReactFlowNode(node))
+      for (const path of node.paths) out.push(...renderNodes(path, ctx))
+    } else if (node.type === "loop") {
+      out.push(loopReactFlowNode(node), ...renderNodes(node.steps, ctx))
     }
-    registerTunnel(ctx, {
-      tunnelId: tunnelId(node.id, "path", index),
-      structureId: node.id,
-      tunnelKind: "path",
-      label: `path ${index + 1}`,
-      controlNodeId: node.id,
-      endNodeId: endMarkerId(node.id, pathKey),
-      sideNodeIds: sideIds,
-      memberNodeIds: sideIds,
-    })
-    if (seg.entryIds.length > 0) connectControl(out.edges, [node.id], seg.entryIds, `par-${node.id}-${index}`)
-    else connectControl(out.edges, [node.id], sideIds, `par-ph-${node.id}-${index}`)
-  })
-  ctx.tunnelStack.pop()
-  return out
-}
-
-function renderLoop(node: LoopNode, ctx: EncodeContext): RenderSegment {
-  const head = loopReactFlowNode(node)
-  const endLoopId = endMarkerId(node.id, "loop")
-  const endNode = endReactFlowNode(node.id, "loop", "loop", "end loop")
-  ctx.tunnelStack.push({ childTunnelIds: [] })
-  const seg = renderNodes(node.steps, ctx)
-  const bodyIds = nodeIdsInSegment(seg)
-  registerTunnel(ctx, {
-    tunnelId: tunnelId(node.id, "loop"),
-    structureId: node.id,
-    tunnelKind: "loop",
-    label: structureLabel(node),
-    controlNodeId: node.id,
-    endNodeId: endLoopId,
-    sideNodeIds: bodyIds,
-    memberNodeIds: [node.id, ...bodyIds, endLoopId],
-  })
-  ctx.tunnelStack.pop()
-  const edges = [...seg.edges]
-  if (seg.entryIds.length > 0) connectControl(edges, [node.id], seg.entryIds, `loop-body-${node.id}`)
-  return {
-    nodes: [head, endNode, ...seg.nodes],
-    edges,
-    entryIds: [node.id],
-    exitIds: [node.id],
   }
-}
-
-function renderNode(node: Node, ctx: EncodeContext): RenderSegment {
-  if (isStepNode(node)) return renderStep(node, ctx)
-  if (node.type === "if") return renderIf(node, ctx)
-  if (node.type === "parallel") return renderParallel(node, ctx)
-  if (node.type === "loop") return renderLoop(node, ctx)
-  return { nodes: [], edges: [], entryIds: [], exitIds: [] }
-}
-
-function renderNodes(nodes: Node[], ctx: EncodeContext): RenderSegment {
-  const out: RenderSegment = { nodes: [], edges: [], entryIds: [], exitIds: [] }
-  nodes.forEach((node, index) => {
-    const seg = renderNode(node, ctx)
-    out.nodes.push(...seg.nodes)
-    out.edges.push(...seg.edges)
-    if (seg.entryIds.length === 0) return
-    if (out.entryIds.length === 0) out.entryIds = seg.entryIds
-    else connectControl(out.edges, out.exitIds, seg.entryIds, `seq-${index}`)
-    out.exitIds = seg.exitIds
-  })
   return out
 }
 
 function returnsSourceHandle(node: ReactFlowNode): string {
-  if (node.type === "ecp-end") return OUTPUT_HANDLE_ID
   if (node.type === "ecp-loop") {
     const data = node.data as ReactFlowLoopItemsData
     return data.outputs[0]?.id ?? LOOP_ITEM_HANDLE
@@ -475,7 +246,6 @@ function ensureEdgePorts(nodesById: Map<string, ReactFlowNode>, edges: ReactFlow
       if (node.type === "ecp-loop") return (node.data as ReactFlowLoopItemsData).outputs
       if (node.type === "ecp-if") return (node.data as ReactFlowIfData).outputs
       if (node.type === "ecp-parallel") return (node.data as ReactFlowParallelData).outputs
-      if (node.type === "ecp-end") return undefined
       if (node.type === "ecp-io") return (node.data as { outputs: ReactFlowPort[] }).outputs
       return undefined
     }
@@ -485,75 +255,11 @@ function ensureEdgePorts(nodesById: Map<string, ReactFlowNode>, edges: ReactFlow
       if (node.type === "ecp-loop") return (node.data as ReactFlowLoopItemsData).inputs
       if (node.type === "ecp-if") return (node.data as ReactFlowIfData).inputs
       if (node.type === "ecp-parallel") return (node.data as ReactFlowParallelData).inputs
-      if (node.type === "ecp-end") return undefined
       if (node.type === "ecp-io") return (node.data as { inputs: ReactFlowPort[] }).inputs
       return undefined
     }
     if (edge.sourceHandle) ensureOutputPort(portLists(source) ?? [], edge.sourceHandle)
     if (edge.targetHandle) ensureInputPort(inputLists(target) ?? [], edge.targetHandle)
-  }
-}
-
-function publishEdges(layoutEdges: ReactFlowEdge[]): ReactFlowEdge[] {
-  return layoutEdges.filter((edge) => edge.data.kind !== "control")
-}
-
-function tunnelNodesForSpecs(
-  laid: ReactFlowDocument,
-  tunnels: readonly TunnelSpec[],
-  options?: ReactFlowEncodeOptions,
-  detachedStructureIds?: ReadonlySet<string>,
-): ReactFlowNode[] {
-  const rects = computeAllTunnelRects(laid.nodes, options)
-  const out: ReactFlowNode[] = []
-  for (const spec of tunnels) {
-    const rect =
-      rects.get(spec.tunnelId) ??
-      computeTunnelRect(
-        laid.nodes,
-        {
-          tunnelKind: spec.tunnelKind,
-          controlNodeId: spec.controlNodeId,
-          endNodeId: spec.endNodeId,
-          sideNodeIds: spec.sideNodeIds,
-          childTunnelIds: spec.childTunnelIds,
-        },
-        rects,
-        options,
-      )
-    if (!rect) continue
-    const data: ReactFlowTunnelData = {
-      structureId: spec.structureId,
-      tunnelKind: spec.tunnelKind,
-      label: spec.label,
-      controlNodeId: spec.controlNodeId,
-      endNodeId: spec.endNodeId,
-      sideNodeIds: [...spec.sideNodeIds],
-      memberNodeIds: [...spec.memberNodeIds],
-      childTunnelIds: [...spec.childTunnelIds],
-      depth: spec.depth,
-      ...(detachedStructureIds?.has(spec.structureId) ? { detached: true } : {}),
-    }
-    out.push({
-      id: spec.tunnelId,
-      type: "ecp-tunnel",
-      position: { x: rect.x, y: rect.y },
-      style: { width: rect.width, height: rect.height, pointerEvents: "none" },
-      zIndex: spec.depth,
-      data,
-    })
-  }
-  return out
-}
-
-function walkDetachedIds(node: Node, ids: Set<string>): void {
-  ids.add(node.id)
-  if (node.type === "if") {
-    for (const child of [...node.then, ...(node.else ?? [])]) walkDetachedIds(child, ids)
-  } else if (node.type === "parallel") {
-    for (const path of node.paths) for (const child of path) walkDetachedIds(child, ids)
-  } else if (node.type === "loop") {
-    for (const child of node.steps) walkDetachedIds(child, ids)
   }
 }
 
@@ -565,32 +271,30 @@ export function executionToReactFlow(
   manifest: ExecutionManifest,
   options?: ReactFlowEncodeOptions,
 ): ReactFlowDocument {
-  const tunnels: TunnelSpec[] = []
+  const flow = flowEdges(manifest)
+  const joins = joinTargetIds(flow)
   const ctx: EncodeContext = {
     manifest,
     capabilitySchemas: options?.capabilitySchemas,
     capabilityMeta: options?.capabilityMeta,
-    tunnels,
-    tunnelStack: [],
   }
   const steps = Array.isArray(manifest.steps) ? manifest.steps : []
   const acceptsNode = acceptsReactFlowNode(manifest)
   const returnsNode = returnsReactFlowNode(manifest)
-  const body = renderNodes(steps, ctx)
+  const bodyNodes = renderNodes(steps, ctx)
 
-  const nodes: ReactFlowNode[] = [acceptsNode, ...body.nodes]
+  const nodes: ReactFlowNode[] = [acceptsNode, ...bodyNodes]
   if (returnsNode) nodes.push(returnsNode)
   const nodesById = new Map(nodes.map((node) => [node.id, node]))
 
   const outputPortIds = new Map<string, string[]>()
   const inputPortIds = new Map<string, string[]>()
-  for (const node of body.nodes) {
-    const portKind = node.type
-    if (portKind === "ecp-step") {
+  for (const node of bodyNodes) {
+    if (node.type === "ecp-step") {
       const data = node.data as ReactFlowStepData
       outputPortIds.set(node.id, data.outputs.map((port) => port.id))
       inputPortIds.set(node.id, data.inputs.map((port) => port.id))
-    } else if (portKind === "ecp-loop" || portKind === "ecp-if" || portKind === "ecp-parallel") {
+    } else if (node.type === "ecp-loop" || node.type === "ecp-if" || node.type === "ecp-parallel") {
       const data = node.data as { inputs: ReactFlowPort[]; outputs: ReactFlowPort[] }
       outputPortIds.set(node.id, data.outputs.map((port) => port.id))
       inputPortIds.set(node.id, data.inputs.map((port) => port.id))
@@ -598,55 +302,42 @@ export function executionToReactFlow(
   }
 
   const acceptsKeys = acceptsPropertyKeys(manifest)
-  const dataEdges = [...extractDataEdges(steps, acceptsKeys, outputPortIds, inputPortIds), ...extractReturnsEdges(manifest, [...body.nodes])]
+  const dataEdges: ReactFlowEdge[] = [
+    ...extractDataEdges(steps, acceptsKeys, outputPortIds, inputPortIds),
+    ...extractReturnsEdges(manifest, bodyNodes),
+  ]
   ensureEdgePorts(nodesById, dataEdges)
   applyLoopCrossingTypes(manifest, nodes, dataEdges)
 
-  const layoutEdges: ReactFlowEdge[] = [...body.edges, ...dataEdges]
-  if (body.entryIds.length > 0) connectControl(layoutEdges, [acceptsNode.id], body.entryIds, "io-accepts")
-  else if (returnsNode) connectControl(layoutEdges, [acceptsNode.id], [returnsNode.id], "io-empty")
-  if (returnsNode && body.exitIds.length > 0) connectControl(layoutEdges, body.exitIds, [returnsNode.id], "io-returns")
-
-  const nodeHeight = options?.nodeHeight ?? 160
   const laid = treeLayoutReactFlowDocument(
-    { nodes, edges: layoutEdges },
+    { nodes, edges: [] },
     steps,
     options,
-    returnsNode
-      ? { acceptsId: acceptsNode.id, returnsId: returnsNode.id }
-      : { acceptsId: acceptsNode.id },
+    returnsNode ? { acceptsId: acceptsNode.id, returnsId: returnsNode.id } : { acceptsId: acceptsNode.id },
   )
-  let flowNodes = alignEndMarkersToBandEdges(steps, laid.nodes, options)
-  const detachedRoots = Array.isArray(manifest.detached) ? manifest.detached : []
-  const detachedStructureIds = new Set<string>()
+  let flowNodes = laid.nodes.map((node) =>
+    joins.has(node.id) ? { ...node, data: { ...node.data, flowJoinTarget: true } } : node,
+  )
 
-  if (detachedRoots.length > 0) {
-    const detachedTunnels: TunnelSpec[] = []
-    const detachedCtx: EncodeContext = {
-      manifest,
-      capabilitySchemas: options?.capabilitySchemas,
-      capabilityMeta: options?.capabilityMeta,
-      tunnels: detachedTunnels,
-      tunnelStack: [],
-    }
-    const detachedSeg = renderNodes(detachedRoots, detachedCtx)
-    const controlEdges = detachedSeg.edges.filter((edge) => edge.data.kind === "control")
-    const detachedLayout = treeLayoutReactFlowDocument({ nodes: detachedSeg.nodes, edges: controlEdges }, detachedRoots, options)
-    const mainMaxY = documentMaxY(flowNodes, nodeHeight)
-    const mainMinX = flowNodes.reduce((min, node) => Math.min(min, node.position.x), Infinity)
-    const detachedMinY = detachedLayout.nodes.reduce((min, node) => Math.min(min, node.position.y), Infinity)
-    const detachedMinX = detachedLayout.nodes.reduce((min, node) => Math.min(min, node.position.x), Infinity)
-    const dy = mainMaxY + TREE_GAP_X - detachedMinY
-    const dx = mainMinX - detachedMinX
-    const translated = translateDocumentNodes(detachedLayout, dx, dy).nodes.map((node) => ({
-      ...node,
-      data: { ...node.data, detached: true },
-    }))
-    flowNodes = [...flowNodes, ...translated]
-    tunnels.push(...detachedTunnels)
-    for (const root of detachedRoots) walkDetachedIds(root, detachedStructureIds)
+  // Each detached root is its own tree, stacked below the main flow with no flow lines between them.
+  let nextTop = documentBounds(flowNodes).maxY + TREE_DETACHED_GAP
+  const mainMinX = documentBounds(flowNodes).minX
+  for (const root of manifest.detached ?? []) {
+    const rootNodes = renderNodes([root], ctx)
+    const rootLayout = treeLayoutReactFlowDocument({ nodes: rootNodes, edges: [] }, [root], options)
+    const bounds = documentBounds(rootLayout.nodes)
+    const placed = translateDocumentNodes(rootLayout, mainMinX - bounds.minX, nextTop - bounds.minY).nodes.map(
+      (node): ReactFlowNode => ({
+        ...node,
+        data: { ...node.data, detached: true, ...(joins.has(node.id) ? { flowJoinTarget: true } : {}) },
+      }),
+    )
+    flowNodes = [...flowNodes, ...placed]
+    nextTop += bounds.maxY - bounds.minY + TREE_DETACHED_GAP
   }
 
-  const tunnelNodes = tunnelNodesForSpecs({ nodes: flowNodes, edges: laid.edges }, tunnels, options, detachedStructureIds)
-  return { nodes: [...tunnelNodes, ...flowNodes], edges: publishEdges(laid.edges) }
+  const loops = loopsInManifest(steps)
+  const edges = annotateLoopThenDetours(loops, flowNodes, [...flow, ...dataEdges])
+
+  return { nodes: flowNodes, edges }
 }

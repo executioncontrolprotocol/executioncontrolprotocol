@@ -1,58 +1,38 @@
 import type { IfNode, LoopNode, Node, ParallelNode } from "@executioncontrolprotocol/protocol"
 import { isStepNode } from "./io-from-schema.js"
-function sidePlaceholderId(structureId: string, sideKey: string): string {
-  return `ecp:placeholder:${structureId}:${sideKey}`
-}
-import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH } from "./layout.js"
+import { NODE_CARD_WIDTH, nodeBodyMetrics } from "./node-body-metrics.js"
 import type { ReactFlowDocument, ReactFlowEncodeOptions, ReactFlowNode } from "./types.js"
-import { endMarkerId } from "./types.js"
 
 /** Default flow node width for tree layout (pixels). @category App */
-export const TREE_NODE_WIDTH = DEFAULT_NODE_WIDTH
+export const TREE_NODE_WIDTH = NODE_CARD_WIDTH
 /** Horizontal gap between blocks in a row (pixels). @category App */
 export const TREE_GAP_X = 48
 /** Vertical gap between sibling side rows (pixels). @category App */
 export const TREE_GAP_Y = 28
-/** Padding around side / loop tunnel bounds (pixels). @category App */
-export const TREE_TUNNEL_PADDING = 20
-/** Label band above side tubes (matches tunnel geometry). @category App */
-export const TREE_TUNNEL_LABEL = 22
-/** Synthetic `end` node width (pixels). @category App */
-export const TREE_END_WIDTH = 90
-/** Synthetic `end` node height (pixels). @category App */
-export const TREE_END_HEIGHT = 32
-/** Reserved height for an empty branch lane (pixels). @category App */
-export const TREE_EMPTY_SIDE_HEIGHT = 25
-/** Horizontal gap after the longest side marker before the merge / next sibling (pixels). @category App */
-export const TREE_JOIN_GAP = 72
-
-const PORT_ROW_ESTIMATE = 18
-const HEADER_ESTIMATE = 72
-
-interface Size {
-  width: number
-  height: number
-}
-
 /**
- * Minimum vertical gap between stacked side rows so padded tubes do not overlap.
- * @category App
- */
-export function sideStackGap(above: readonly Node[] = [], below: readonly Node[] = []): number {
-  const base = Math.max(TREE_GAP_Y, TREE_TUNNEL_PADDING * 2 + TREE_TUNNEL_LABEL + TREE_TUNNEL_PADDING + 6)
-  // Nested tunnels (and their end labels) are padded more at each control level, so sides that hold nested controls
-  // need more room between them.
-  return base + TREE_NEST_GAP * (nestingDepth(above) + nestingDepth(below))
-}
-
-/** Extra vertical gap per nested control level on either side of a side boundary (pixels). @category App */
-export const TREE_NEST_GAP = 30
-/**
- * Horizontal gap between an `if` / `parallel` control and its sides, so each side's tunnel can curve out of its port
- * (flow pixels).
+ * Horizontal gap between an `if` / `parallel` control and its sides, and between the sides and the join (flow
+ * pixels).
  * @category App
  */
 export const TREE_FORK_GAP = 96
+/** Extra vertical gap per nested control level on either side of a side boundary (pixels). @category App */
+export const TREE_NEST_GAP = 30
+/** Height assumed for a node the document does not contain (pixels). @category App */
+export const TREE_FALLBACK_HEIGHT = 160
+/** Vertical gap between detached root trees (pixels). @category App */
+export const TREE_DETACHED_GAP = 48
+
+/**
+ * Extent of a laid-out block: its width, and how far it reaches above and below its centerline (pixels).
+ * @internal
+ */
+interface Extent {
+  width: number
+  top: number
+  bottom: number
+}
+
+const EMPTY_EXTENT: Extent = { width: 0, top: 0, bottom: 0 }
 
 function nestingDepth(list: readonly Node[]): number {
   let depth = 0
@@ -64,6 +44,15 @@ function nestingDepth(list: readonly Node[]): number {
   return depth
 }
 
+/**
+ * Vertical gap between two stacked side rows: `TREE_GAP_Y` plus a nest term per nested control level, so sides that
+ * hold nested controls get more room.
+ * @category App
+ */
+export function sideStackGap(above: readonly Node[] = [], below: readonly Node[] = []): number {
+  return TREE_GAP_Y + TREE_NEST_GAP * (nestingDepth(above) + nestingDepth(below))
+}
+
 interface LayoutCtx {
   byId: Map<string, ReactFlowNode>
   positions: Map<string, { x: number; y: number }>
@@ -71,196 +60,150 @@ interface LayoutCtx {
   nodeHeight: number
 }
 
-function measureHeight(rf: ReactFlowNode | undefined, fallback: number): number {
-  if (!rf) return fallback
-  if (rf.type === "ecp-end") return TREE_END_HEIGHT
-  if (rf.type === "ecp-placeholder") return TREE_EMPTY_SIDE_HEIGHT
-  const data = rf.data as { inputs?: unknown[]; outputs?: unknown[] } | undefined
-  if (!data?.inputs || !data.outputs) return fallback
-  const rows =
-    rf.type === "ecp-step" || rf.type === "ecp-loop"
-      ? Math.max(data.inputs.length, 1) + Math.max(data.outputs.length, 1)
-      : Math.max(data.inputs.length + data.outputs.length, 1)
-  return Math.max(fallback, HEADER_ESTIMATE + rows * PORT_ROW_ESTIMATE)
-}
-
-function measureWidth(rf: ReactFlowNode | undefined, defaultW: number): number {
-  if (!rf) return defaultW
-  if (rf.type === "ecp-end") return TREE_END_WIDTH
-  const raw = rf.style?.width
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw
-  return defaultW
+function measure(rf: ReactFlowNode | undefined, ctx: LayoutCtx): { width: number; height: number } {
+  if (!rf) return { width: ctx.nodeWidth, height: ctx.nodeHeight }
+  const metrics = nodeBodyMetrics(rf)
+  return { width: metrics.width, height: metrics.height }
 }
 
 function setPos(ctx: LayoutCtx, id: string, x: number, y: number): void {
   ctx.positions.set(id, { x, y })
 }
 
-/**
- * Lay out a row of manifest blocks left-to-right, sharing one horizontal centre line.
- * @category App
- */
-function layoutRow(nodes: readonly Node[], startX: number, centerY: number, ctx: LayoutCtx): Size {
-  if (nodes.length === 0) return { width: 0, height: 0 }
-  let x = startX
-  let rowWidth = 0
-  let rowHeight = 0
-  nodes.forEach((node, index) => {
-    if (index > 0) {
-      x += TREE_GAP_X
-      rowWidth += TREE_GAP_X
-    }
-    const size = layoutBlock(node, x, centerY, ctx)
-    x += size.width
-    rowWidth += size.width
-    rowHeight = Math.max(rowHeight, size.height)
-  })
-  return { width: rowWidth, height: rowHeight }
+function layoutNodeBox(id: string, x: number, centerY: number, ctx: LayoutCtx): Extent & { height: number } {
+  const { width, height } = measure(ctx.byId.get(id), ctx)
+  setPos(ctx, id, x, centerY - height / 2)
+  return { width, top: height / 2, bottom: height / 2, height }
 }
 
 /**
- * Lay out one manifest node as a block on a row.
- * @category App
+ * Lay out a row of manifest blocks left to right on one centerline. The block after an `if` / `parallel` is its
+ * join, placed on the same centerline.
  */
-function layoutBlock(node: Node, x: number, centerY: number, ctx: LayoutCtx): Size {
-  if (isStepNode(node)) return layoutLeaf(node.id, x, centerY, ctx)
+function layoutRow(nodes: readonly Node[], startX: number, centerY: number, ctx: LayoutCtx): Extent {
+  if (nodes.length === 0) return EMPTY_EXTENT
+  let x = startX
+  let top = 0
+  let bottom = 0
+  nodes.forEach((node, index) => {
+    if (index > 0) x += TREE_GAP_X
+    const extent = layoutBlock(node, x, centerY, ctx)
+    x += extent.width
+    top = Math.max(top, extent.top)
+    bottom = Math.max(bottom, extent.bottom)
+  })
+  return { width: x - startX, top, bottom }
+}
+
+function layoutBlock(node: Node, x: number, centerY: number, ctx: LayoutCtx): Extent {
+  if (isStepNode(node)) return layoutNodeBox(node.id, x, centerY, ctx)
   if (node.type === "if") return layoutIf(node, x, centerY, ctx)
   if (node.type === "parallel") return layoutParallel(node, x, centerY, ctx)
   if (node.type === "loop") return layoutLoop(node, x, centerY, ctx)
-  return { width: 0, height: 0 }
+  return EMPTY_EXTENT
 }
 
-function layoutLeaf(id: string, x: number, centerY: number, ctx: LayoutCtx): Size {
-  const rf = ctx.byId.get(id)
-  const w = measureWidth(rf, ctx.nodeWidth)
-  const h = measureHeight(rf, ctx.nodeHeight)
-  setPos(ctx, id, x, centerY - h / 2)
-  return { width: w, height: h }
+function measureRow(nodes: readonly Node[], ctx: LayoutCtx): Extent {
+  const scratch: LayoutCtx = { ...ctx, positions: new Map() }
+  return layoutRow(nodes, 0, 0, scratch)
 }
 
-function layoutEmptySide(structureId: string, sideKey: string, x: number, centerY: number, ctx: LayoutCtx): Size {
-  const id = sidePlaceholderId(structureId, sideKey)
-  setPos(ctx, id, x, centerY - TREE_EMPTY_SIDE_HEIGHT / 2)
-  return { width: 0, height: TREE_EMPTY_SIDE_HEIGHT }
-}
+/** Where a lone non-empty side sits relative to the centerline. */
+type LoneSide = "above" | "below" | "center"
 
-function layoutIf(node: IfNode, x: number, centerY: number, ctx: LayoutCtx): Size {
-  const control = ctx.byId.get(node.id)
-  const cW = measureWidth(control, ctx.nodeWidth)
-  const cH = measureHeight(control, ctx.nodeHeight)
-
-  const columnX = x + cW + TREE_FORK_GAP
-  const sides: Array<{ key: "then" | "else"; nodes: Node[] }> = [
-    { key: "then", nodes: node.then },
-    { key: "else", nodes: node.else ?? [] },
-  ]
-
-  const sideLayouts: Array<{ size: Size; centerY: number; key: "then" | "else" }> = []
-  let columnHeight = 0
-  for (let i = 0; i < sides.length; i += 1) {
-    if (i > 0) columnHeight += sideStackGap(sides[i - 1]!.nodes, sides[i]!.nodes)
-    const side = sides[i]!
-    let size: Size
-    if (side.nodes.length === 0) {
-      size = { width: 0, height: TREE_EMPTY_SIDE_HEIGHT }
-    } else {
-      size = layoutRowMeasure(side.nodes, ctx)
-    }
-    const sideCy = columnHeight + size.height / 2
-    sideLayouts.push({ size, centerY: sideCy, key: side.key })
-    columnHeight += size.height
+/**
+ * Centerline offsets for stacked rows. An even count straddles the centerline (half above, half below); an odd
+ * count puts the middle row on it; a single row goes where `lone` says.
+ */
+function stackOffsets(sizes: readonly Extent[], gaps: readonly number[], lone: LoneSide): number[] {
+  const m = sizes.length
+  const offsets = new Array<number>(m).fill(0)
+  if (m === 0) return offsets
+  if (m === 1) {
+    if (lone === "above") offsets[0] = -TREE_GAP_Y / 2 - sizes[0]!.bottom
+    else if (lone === "below") offsets[0] = TREE_GAP_Y / 2 + sizes[0]!.top
+    return offsets
   }
-
-  const columnCy = columnHeight / 2
-  const globalOffset = centerY - columnCy
-
-  let mergeRight = columnX
-  for (let i = 0; i < sides.length; i += 1) {
-    const side = sides[i]!
-    const layout = sideLayouts[i]!
-    const sideCenter = globalOffset + layout.centerY
-    const sideWidth = layout.size.width
-    if (side.nodes.length === 0) {
-      layoutEmptySide(node.id, side.key, columnX, sideCenter, ctx)
-    } else {
-      layoutRow(side.nodes, columnX, sideCenter, ctx)
-    }
-    const endX = columnX + sideWidth + TREE_GAP_X
-    const endId = endMarkerId(node.id, side.key)
-    setPos(ctx, endId, endX, sideCenter - TREE_END_HEIGHT / 2)
-    mergeRight = Math.max(mergeRight, endX + TREE_END_WIDTH)
+  let upFrom: number
+  let downFrom: number
+  if (m % 2 === 1) {
+    const mid = (m - 1) / 2
+    offsets[mid] = 0
+    upFrom = mid - 1
+    downFrom = mid + 1
+  } else {
+    const lo = m / 2 - 1
+    const hi = m / 2
+    offsets[lo] = -gaps[lo]! / 2 - sizes[lo]!.bottom
+    offsets[hi] = gaps[lo]! / 2 + sizes[hi]!.top
+    upFrom = lo - 1
+    downFrom = hi + 1
   }
-
-  const colCy = globalOffset + columnHeight / 2
-  setPos(ctx, node.id, x, colCy - cH / 2)
-
-  const blockW = mergeRight + TREE_JOIN_GAP - x
-  const blockH = Math.max(cH, columnHeight, TREE_END_HEIGHT)
-  return { width: blockW, height: blockH }
-}
-
-function layoutRowMeasure(nodes: readonly Node[], ctx: LayoutCtx): Size {
-  const scratch = new Map<string, { x: number; y: number }>()
-  const sub: LayoutCtx = { ...ctx, positions: scratch }
-  return layoutRow(nodes, 0, 0, sub)
-}
-
-function layoutParallel(node: ParallelNode, x: number, centerY: number, ctx: LayoutCtx): Size {
-  const control = ctx.byId.get(node.id)
-  const cW = measureWidth(control, ctx.nodeWidth)
-  const cH = measureHeight(control, ctx.nodeHeight)
-
-  const columnX = x + cW + TREE_FORK_GAP
-  const sideLayouts: Array<{ size: Size; centerY: number; nodes: Node[]; index: number }> = []
-  let columnHeight = 0
-  node.paths.forEach((path, index) => {
-    if (index > 0) columnHeight += sideStackGap(node.paths[index - 1]!, path)
-    const size =
-      path.length === 0 ? { width: 0, height: TREE_EMPTY_SIDE_HEIGHT } : layoutRowMeasure(path, ctx)
-    sideLayouts.push({ size, centerY: columnHeight + size.height / 2, nodes: path, index })
-    columnHeight += size.height
-  })
-
-  const columnCy = columnHeight / 2
-  const globalOffset = centerY - columnCy
-
-  let mergeRight = columnX
-  for (const side of sideLayouts) {
-    const sideCenter = globalOffset + side.centerY
-    const pathKey = `path-${side.index + 1}` as const
-    if (side.nodes.length === 0) layoutEmptySide(node.id, pathKey, columnX, sideCenter, ctx)
-    else layoutRow(side.nodes, columnX, sideCenter, ctx)
-    const endX = columnX + side.size.width + TREE_GAP_X
-    const endId = endMarkerId(node.id, pathKey)
-    setPos(ctx, endId, endX, sideCenter - TREE_END_HEIGHT / 2)
-    mergeRight = Math.max(mergeRight, endX + TREE_END_WIDTH)
+  for (let i = upFrom; i >= 0; i -= 1) {
+    offsets[i] = offsets[i + 1]! - sizes[i + 1]!.top - gaps[i]! - sizes[i]!.bottom
   }
-
-  const colCy = globalOffset + columnHeight / 2
-  setPos(ctx, node.id, x, colCy - cH / 2)
-
-  return { width: mergeRight + TREE_JOIN_GAP - x, height: Math.max(cH, columnHeight, TREE_END_HEIGHT) }
-}
-
-function layoutLoop(node: LoopNode, x: number, centerY: number, ctx: LayoutCtx): Size {
-  const control = ctx.byId.get(node.id)
-  const endId = endMarkerId(node.id, "loop")
-  const cW = measureWidth(control, ctx.nodeWidth)
-  const cH = measureHeight(control, ctx.nodeHeight)
-
-  const bodyX = x + cW + TREE_GAP_X
-  const body = layoutRow(node.steps, bodyX, centerY, ctx)
-  const endX = bodyX + body.width + TREE_GAP_X
-  setPos(ctx, node.id, x, centerY - cH / 2)
-  setPos(ctx, endId, endX, centerY - TREE_END_HEIGHT / 2)
-
-  const blockW = endX + TREE_END_WIDTH - x
-  const blockH = Math.max(cH, body.height, TREE_END_HEIGHT)
-  return { width: blockW, height: blockH }
+  for (let i = downFrom; i < m; i += 1) {
+    offsets[i] = offsets[i - 1]! + sizes[i - 1]!.bottom + gaps[i - 1]! + sizes[i]!.top
+  }
+  return offsets
 }
 
 /**
- * Assign positions from a manifest tree. Optionally includes Inputs / Outputs bookends.
+ * Lay out the non-empty sides of an `if` / `parallel` to the right of the control, stacked around its centerline.
+ * Empty sides take no row. Returns the extent of the fork (control plus sides, including the gap before the join).
+ */
+function layoutFork(
+  controlId: string,
+  sides: readonly (readonly Node[])[],
+  lone: LoneSide,
+  x: number,
+  centerY: number,
+  ctx: LayoutCtx,
+): Extent {
+  const control = layoutNodeBox(controlId, x, centerY, ctx)
+  const rows = sides.filter((side) => side.length > 0)
+  if (rows.length === 0) return { width: control.width, top: control.top, bottom: control.bottom }
+
+  const sizes = rows.map((row) => measureRow(row, ctx))
+  const gaps = rows.slice(0, -1).map((row, i) => sideStackGap(row, rows[i + 1]))
+  const offsets = stackOffsets(sizes, gaps, lone)
+
+  const columnX = x + control.width + TREE_FORK_GAP
+  let sidesWidth = 0
+  let top = control.top
+  let bottom = control.bottom
+  rows.forEach((row, i) => {
+    const rowCenter = centerY + offsets[i]!
+    layoutRow(row, columnX, rowCenter, ctx)
+    sidesWidth = Math.max(sidesWidth, sizes[i]!.width)
+    top = Math.max(top, -offsets[i]! + sizes[i]!.top)
+    bottom = Math.max(bottom, offsets[i]! + sizes[i]!.bottom)
+  })
+  return { width: control.width + TREE_FORK_GAP + sidesWidth + (TREE_FORK_GAP - TREE_GAP_X), top, bottom }
+}
+
+function layoutIf(node: IfNode, x: number, centerY: number, ctx: LayoutCtx): Extent {
+  const thenEmpty = node.then.length === 0
+  return layoutFork(node.id, [node.then, node.else ?? []], thenEmpty ? "below" : "above", x, centerY, ctx)
+}
+
+function layoutParallel(node: ParallelNode, x: number, centerY: number, ctx: LayoutCtx): Extent {
+  return layoutFork(node.id, node.paths, "center", x, centerY, ctx)
+}
+
+function layoutLoop(node: LoopNode, x: number, centerY: number, ctx: LayoutCtx): Extent {
+  const control = layoutNodeBox(node.id, x, centerY, ctx)
+  if (node.steps.length === 0) return { width: control.width, top: control.top, bottom: control.bottom }
+  const body = layoutRow(node.steps, x + control.width + TREE_GAP_X, centerY, ctx)
+  return {
+    width: control.width + TREE_GAP_X + body.width,
+    top: Math.max(control.top, body.top),
+    bottom: Math.max(control.bottom, body.bottom),
+  }
+}
+
+/**
+ * Assign positions from a manifest tree. Optionally includes Inputs / Outputs bookends on the same centerline.
  * @category App
  */
 export function layoutManifestTree(
@@ -269,36 +212,28 @@ export function layoutManifestTree(
   options?: ReactFlowEncodeOptions,
   io?: { acceptsId?: string; returnsId?: string },
 ): Map<string, { x: number; y: number }> {
-  const nodeWidth = options?.nodeWidth ?? TREE_NODE_WIDTH
-  const nodeHeight = options?.nodeHeight ?? DEFAULT_NODE_HEIGHT
   const ctx: LayoutCtx = {
     byId: new Map(nodes.map((node) => [node.id, node])),
     positions: new Map(),
-    nodeWidth,
-    nodeHeight,
+    nodeWidth: options?.nodeWidth ?? TREE_NODE_WIDTH,
+    nodeHeight: options?.nodeHeight ?? TREE_FALLBACK_HEIGHT,
   }
 
   const margin = 24
-  const centerY = margin + nodeHeight / 2
+  const centerY = margin + ctx.nodeHeight / 2
   let x = margin
 
   if (io?.acceptsId) {
-    const acc = ctx.byId.get(io.acceptsId)
-    const w = measureWidth(acc, nodeWidth)
-    const h = measureHeight(acc, nodeHeight)
-    setPos(ctx, io.acceptsId, x, centerY - h / 2)
-    x += w + TREE_GAP_X
+    const accepts = layoutNodeBox(io.acceptsId, x, centerY, ctx)
+    x += accepts.width + TREE_GAP_X
   }
 
-  const bodyStart = x
-  const body = layoutRow(roots, bodyStart, centerY, ctx)
-  x = bodyStart + body.width
+  const body = layoutRow(roots, x, centerY, ctx)
+  x += body.width
 
   if (io?.returnsId) {
     if (roots.length > 0 || io.acceptsId) x += TREE_GAP_X
-    const ret = ctx.byId.get(io.returnsId)
-    const h = measureHeight(ret, nodeHeight)
-    setPos(ctx, io.returnsId, x, centerY - h / 2)
+    layoutNodeBox(io.returnsId, x, centerY, ctx)
   }
 
   return ctx.positions
@@ -315,61 +250,53 @@ export function treeLayoutReactFlowDocument(
   io?: { acceptsId?: string; returnsId?: string },
 ): ReactFlowDocument {
   const positions = layoutManifestTree(roots, doc.nodes, options, io)
-  const nodeWidth = options?.nodeWidth ?? TREE_NODE_WIDTH
-
   const nodes = doc.nodes.map((node): ReactFlowNode => {
     const pos = positions.get(node.id)
-    const width =
-      node.type === "ecp-end"
-        ? TREE_END_WIDTH
-        : typeof node.style?.width === "number" && Number.isFinite(node.style.width)
-          ? node.style.width
-          : nodeWidth
-    const height = node.type === "ecp-end" ? TREE_END_HEIGHT : node.style?.height
+    const { width, height } = nodeBodyMetrics(node)
     const laid = pos ?? node.position
     return {
       ...node,
       position: { x: laid.x, y: laid.y },
-      style: { ...node.style, width, ...(height !== undefined ? { height } : {}) },
+      style: { ...node.style, width, height },
     }
   })
-
   return { nodes, edges: doc.edges.map((edge) => ({ ...edge })) }
 }
 
 /**
- * Offset every non-tunnel position in a laid-out document (for detached rows).
+ * Offset every position in a laid-out document (for detached rows).
  * @category App
  */
-export function translateDocumentNodes(
-  doc: ReactFlowDocument,
-  dx: number,
-  dy: number,
-  skipIds?: ReadonlySet<string>,
-): ReactFlowDocument {
-  const nodes = doc.nodes.map((node): ReactFlowNode => {
-    if (node.type === "ecp-tunnel") return node
-    if (skipIds?.has(node.id)) return node
-    return { ...node, position: { x: node.position.x + dx, y: node.position.y + dy } }
-  })
+export function translateDocumentNodes(doc: ReactFlowDocument, dx: number, dy: number): ReactFlowDocument {
+  const nodes = doc.nodes.map(
+    (node): ReactFlowNode => ({ ...node, position: { x: node.position.x + dx, y: node.position.y + dy } }),
+  )
   return { ...doc, nodes }
 }
 
 /**
- * Bounding box bottom (y + height) for all non-tunnel nodes in a document.
+ * Bounding box edges of a laid-out set of nodes (flow coordinates).
  * @category App
  */
-export function documentMaxY(nodes: readonly ReactFlowNode[], defaultHeight: number): number {
-  let max = 0
+export function documentBounds(nodes: readonly ReactFlowNode[]): { minX: number; minY: number; maxX: number; maxY: number } {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
   for (const node of nodes) {
-    if (node.type === "ecp-tunnel") continue
-    const h =
-      node.type === "ecp-end"
-        ? TREE_END_HEIGHT
-        : typeof node.style?.height === "number" && Number.isFinite(node.style.height)
-          ? node.style.height
-          : defaultHeight
-    max = Math.max(max, node.position.y + h)
+    const { width, height } = nodeBodyMetrics(node)
+    minX = Math.min(minX, node.position.x)
+    minY = Math.min(minY, node.position.y)
+    maxX = Math.max(maxX, node.position.x + width)
+    maxY = Math.max(maxY, node.position.y + height)
   }
-  return max
+  return { minX, minY, maxX, maxY }
+}
+
+/**
+ * Bottom edge (y + height) of all nodes in a document.
+ * @category App
+ */
+export function documentMaxY(nodes: readonly ReactFlowNode[]): number {
+  return nodes.length === 0 ? 0 : documentBounds(nodes).maxY
 }

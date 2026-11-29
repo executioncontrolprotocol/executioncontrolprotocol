@@ -7,7 +7,6 @@ import {
   dataConnectionRefusal,
   executionToReactFlow,
   isValidDataConnection,
-  endMarkerId,
   setLoopField,
   unwrapStructure,
   wrapSteps,
@@ -38,7 +37,9 @@ describe("graph model encoder branches", () => {
     expect(gate?.type).toBe("ecp-if")
     const outputs = (gate!.data as { outputs: Array<{ id: string }> }).outputs.map((p) => p.id)
     expect(outputs).toEqual([])
-    expect(doc.edges.every((e) => e.data.kind === "data")).toBe(true)
+    expect(doc.edges.every((e) => e.data.kind === "data" || e.data.kind === "flow")).toBe(true)
+    // The then side is wired from the flow-then handle of the if.
+    expect(doc.edges.filter((e) => e.data.kind === "flow").map((e) => e.sourceHandle)).toContain("flow-then")
   })
 
   it("parallel without accepts still gets path ports", () => {
@@ -59,7 +60,9 @@ describe("graph model encoder branches", () => {
     const doc = executionToReactFlow(manifest)
     const fan = doc.nodes.find((n) => n.id === "fan")
     const outputs = (fan!.data as { outputs: Array<{ id: string }> }).outputs
-    expect(outputs.some((p) => p.id.startsWith("path-"))).toBe(true)
+    expect(outputs).toEqual([])
+    const pathHandles = doc.edges.filter((e) => e.source === "fan" && e.data.kind === "flow").map((e) => e.sourceHandle)
+    expect(pathHandles).toEqual(["flow-path-1", "flow-path-2"])
     expect((fan!.data as { inputs: Array<{ id: string }> }).inputs).toEqual([])
   })
 
@@ -310,8 +313,8 @@ describe("data-connect helpers", () => {
   })
 })
 
-describe("end and parallel encoder branches", () => {
-  it("loop end node is a shell without data ports", () => {
+describe("loop and parallel encoder branches", () => {
+  it("an empty loop is one node with no end marker", () => {
     const manifest: ExecutionManifest = {
       schema: "@executioncontrolprotocol.execution",
       version: "2.0",
@@ -327,11 +330,8 @@ describe("end and parallel encoder branches", () => {
       ],
     }
     const doc = executionToReactFlow(manifest)
-    const end = doc.nodes.find((n) => n.id === endMarkerId("L", "loop"))
-    expect(end?.type).toBe("ecp-end")
-    const data = end!.data as { label: string; structureKind: string }
-    expect(data.label).toBe("end loop")
-    expect(data.structureKind).toBe("loop")
+    expect(doc.nodes.filter((n) => n.type !== "ecp-io").map((n) => n.id)).toEqual(["L"])
+    expect(doc.nodes.some((n) => ["ecp-end", "ecp-tunnel"].includes(n.type))).toBe(false)
   })
 
   it("parallel has no data inputs", () => {

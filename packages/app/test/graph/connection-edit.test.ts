@@ -5,6 +5,7 @@ import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 import type { ExecutionManifest } from "@executioncontrolprotocol/protocol"
 import { describe, expect, it } from "vitest"
+import { FLOW_EDIT_DEFERRED } from "../../src/graph/flow-handles.js"
 import {
   attachAfter,
   CONNECTION_EDIT_INSIDE,
@@ -171,14 +172,14 @@ describe("connection-edit", () => {
     }
   })
 
-  it("deleteConnector refuses control edges", () => {
+  it("deleteConnector refuses flow edges", () => {
     const edge = {
       id: "e",
       source: "A",
       target: "B",
-      data: { kind: "control" as const },
+      data: { kind: "flow" as const, tint: "sequence" as const },
     }
-    expect(deleteConnector(load("markers.ecp.json"), edge as never).reason).toBe(CONNECTION_EDIT_NOT_BINDING)
+    expect(deleteConnector(load("markers.ecp.json"), edge as never).reason).toBe(FLOW_EDIT_DEFERRED)
     expect(connectorDeletePreview(load("markers.ecp.json"), edge as never)).toMatchObject({ ok: false })
   })
 
@@ -522,14 +523,14 @@ describe("connection-edit", () => {
     expect(attachAfter(base, "A", "inner").reason).toBe(STRUCTURE_EDIT_STEP_NOT_FOUND)
   })
 
-  it("deleteConnector refuses non-data edges", () => {
+  it("deleteConnector refuses a flow edge whatever its endpoints", () => {
     const edge = {
       id: "e",
       source: "A",
       target: "B",
-      data: { kind: "control" as const },
+      data: { kind: "flow" as const, tint: "sequence" as const },
     }
-    expect(deleteConnector(load("markers.ecp.json"), edge as never)).toMatchObject({ ok: false, reason: CONNECTION_EDIT_NOT_BINDING })
+    expect(deleteConnector(load("markers.ecp.json"), edge as never)).toMatchObject({ ok: false, reason: FLOW_EDIT_DEFERRED })
   })
 
   it("detachedNodeIds walks nested detached structures", () => {

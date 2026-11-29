@@ -40,6 +40,16 @@ test.describe("Hand-add control nodes, transforms and paths", () => {
 
   async function dragHandleToEmpty(page: Page, from: string, offsetX = 280, offsetY = 140): Promise<void> {
     const source = page.locator(from)
+    // Wait until the canvas has finished fitting the view, so the drop lands on empty canvas.
+    let last = ""
+    await expect
+      .poll(async () => {
+        const next = JSON.stringify(await source.boundingBox())
+        const stable = next !== "null" && next === last
+        last = next
+        return stable
+      }, { intervals: [150] })
+      .toBe(true)
     const box = await source.boundingBox()
     if (!box) throw new Error("missing handle")
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -154,7 +164,7 @@ test.describe("Hand-add control nodes, transforms and paths", () => {
       const parallel = manifest.steps.find((node) => node.id === "research")
       return parallel?.type === "parallel" && parallel.paths.length === 4
     }, { timeout: 15_000 }).toBe(true)
-    await expect(page.getByTestId("ecp-tunnel-research-path-4")).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId("ecp-parallel-research").locator('[data-handleid="flow-path-4"]')).toBeAttached({ timeout: 10_000 })
     await page.getByTestId("ecp-parallel-research").click({ button: "right" })
     await page.getByTestId("canvas-menu-item-add-path-4").click()
     await page.getByTestId("capability-menu-search").fill("echo")

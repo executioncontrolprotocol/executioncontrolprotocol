@@ -6,13 +6,19 @@ import {
   CONNECTION_EDIT_SOURCE_DETACHED,
 } from "../../src/graph/connection-edit.js"
 import {
+  FLOW_DO_HANDLE,
+  FLOW_EACH_HANDLE,
+  FLOW_ELSE_HANDLE,
+  FLOW_THEN_HANDLE,
+  flowPathHandle,
+} from "../../src/graph/flow-handles.js"
+import {
   dataConnectionRefusal,
   isDataHandle,
   connectInputTarget,
   isValidDataConnection,
   portOnDocument,
 } from "../../src/graph/data-connect.js"
-import { LOOP_REF_HANDLE } from "../../src/graph/types.js"
 
 const echo = "@executioncontrolprotocol/test.echo"
 const delay = "@executioncontrolprotocol/test.delay"
@@ -46,7 +52,11 @@ describe("data-connect", () => {
   it("detects data handles", () => {
     expect(isDataHandle("text")).toBe(true)
     expect(isDataHandle(null)).toBe(false)
-    expect(isDataHandle(LOOP_REF_HANDLE)).toBe(true)
+    expect(isDataHandle("flowrate")).toBe(true)
+    expect(isDataHandle("")).toBe(false)
+    for (const flow of [FLOW_DO_HANDLE, FLOW_THEN_HANDLE, FLOW_ELSE_HANDLE, FLOW_EACH_HANDLE, flowPathHandle(2)]) {
+      expect(isDataHandle(flow)).toBe(false)
+    }
   })
 
   it("loads encoded ports", () => {
@@ -92,10 +102,12 @@ describe("data-connect", () => {
     const missingHandle = {
       source: "writer",
       target: "later",
-      sourceHandle: LOOP_REF_HANDLE,
+      sourceHandle: "no-such-port",
       targetHandle: "value",
     }
     expect(isValidDataConnection(manifest(), document, missingHandle)).toBe(false)
+    const flowHandle = { ...missingHandle, sourceHandle: FLOW_THEN_HANDLE }
+    expect(isValidDataConnection(manifest(), document, flowHandle)).toBe(false)
   })
 
   it("accepts compatible drops onto detached root steps and refuses nested or detached sources", () => {

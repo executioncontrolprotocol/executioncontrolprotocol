@@ -1,11 +1,9 @@
 import type { SyntheticEvent } from "react"
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from "@xyflow/react"
-import { composeBranchPath, pathMidpoint } from "../../graph/branch-routing.js"
-import { useBranchRoute } from "./branch-routing-context.js"
 import { useEdgeMenuActions } from "./edge-menu-context.js"
 
 /**
- * Data branch from a producing port to a step input `$ref`.
+ * Data branch from a producing port to an input `$ref`: a plain curve, port to port.
  * @category App
  */
 export function EcpDataEdge({
@@ -21,8 +19,7 @@ export function EcpDataEdge({
   interactionWidth,
 }: EdgeProps) {
   const menu = useEdgeMenuActions()
-  const routedMiddle = useBranchRoute(id)
-  const [bezierPath, bezierLabelX, bezierLabelY] = getBezierPath({
+  const [path, labelX, labelY] = getBezierPath({
     sourceX,
     sourceY,
     sourcePosition,
@@ -30,12 +27,6 @@ export function EcpDataEdge({
     targetY,
     targetPosition,
   })
-  const path = routedMiddle
-    ? composeBranchPath(sourceX, sourceY, targetX, targetY, routedMiddle)
-    : bezierPath
-  const mid = routedMiddle ? pathMidpoint(path) : { x: bezierLabelX, y: bezierLabelY }
-  const labelX = mid.x
-  const labelY = mid.y
 
   const stopPointer = (event: SyntheticEvent): void => {
     event.stopPropagation()

@@ -20,7 +20,7 @@ describe("boundsAroundNodeIds", () => {
 
   it("spans every listed node, using a node's own width when it has one", () => {
     const nodes = [node("a", 10, 20), node("b", 300, 40, { style: { width: 120 } }), node("c", 999, 999)]
-    expect(boundsAroundNodeIds(nodes, ["a", "b", "gone"], 100, 50)).toEqual({ x: 10, y: 20, width: 410, height: 128 })
+    expect(boundsAroundNodeIds(nodes, ["a", "b", "gone"], 100, 50)).toEqual({ x: 10, y: 20, width: 410, height: 122 })
   })
 })
 

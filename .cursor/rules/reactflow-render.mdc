@@ -1,20 +1,23 @@
----
-description: React Flow graph render rules for packages/app
-globs: packages/app/**/*
-alwaysApply: false
----
-
 # React Flow render
 
 Follow `packages/app/REACTFLOW_RENDER.md`. The App renders **execution manifests (v2)** with the
-graph model: nodes, ports, branches, rail, tunnels, end markers — see `realignment/graph-model.md`.
+graph model: nodes, flow ports, data ports, flow lines, branches. See `realignment/graph-model.md`.
 
 Non-negotiables:
 
-- Published edges are **data** only. Layout `control` edges are stripped before publish.
-- **`if`**, **`parallel`**, **`loop`**, and **end markers** (`ecp-end`, id `end:<structureId>:<side>`,
-  no ports) are React Flow nodes; one control node component (Kind: if · for each · for · parallel).
-- Painted tunnels are the **rail SVG layer**; `ecp-tunnel` frames are membership only and not `parentId`.
-- Branches are drawn only for **`$ref`** / **`$state`** bindings; resolve producers per C1 (inputs, step
-  `as`, loop `item` / `index`, `if` / `parallel` scoped `as`, merge-port `$ref` lists).
-- Data branches only; control nodes and steps with ports; no sequence-only connector UI.
+- Published edges are of two kinds only. **`ecp-flow`** edges are derived from the manifest tree by
+  `packages/app/src/graph/flow-edges.ts`: list order, `then` / `else` / `each` / `path N` nesting, joins.
+  They are never stored in the manifest. **`ecp-data`** edges are branches: `$ref` / `$state`
+  bindings only.
+- No rail, tunnels or end markers. Nothing in the App paints a grey rail, a coloured tube, a membership
+  frame or an `end` node; scope changes are flow lines (an edit in a later commit).
+- Node body, top to bottom: title, capability line plus definition line, `FLOW` section, `DATA` section
+  (`realignment/mockups/flow-ports-node-anatomy.svg`, `flow-ports-if-else.svg`). Row heights come from
+  one module (`node-body-metrics.ts`) shared by the node components and layout.
+- Flow handle ids carry the `flow-` prefix (`flow-do`, `flow-then`, `flow-else`, `flow-each`,
+  `flow-path-N`). `isDataHandle` is false for them so a flow handle can never write a `$ref`.
+- **`if`**, **`parallel`** and **`loop`** are React Flow nodes rendered by one control component
+  (Kind: if · for each · for · parallel).
+- Branches are drawn only for **`$ref`** / **`$state`** bindings (inputs, step `as`, loop `item` /
+  `index`, merge-port `$ref` lists). `if` and `parallel` have no data outputs.
+- Run dimming: `if.select` dims the nodes and `ecp-flow` edges of the untaken side.
