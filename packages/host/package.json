@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/host",
-  "version": "0.60.0",
+  "version": "0.61.0",
   "description": "In-process and server ECP host composition.",
   "type": "module",
   "engines": {
