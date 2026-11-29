@@ -77,7 +77,9 @@ The model is nodes, flow and branches; see `realignment/graph-model.md`.
 
 - A **branch** is one output port to one input port, stored as a `$ref` in the target node's `input`. Delete on a
   selected branch (key, menu or edge panel button) removes the `$ref`.
-- Flow lines are not selectable and cannot be deleted or drawn yet (refused, no edit).
+- Flow lines (`ecp-flow`) are selectable with a wider hit target; draw between flow ports (`connectFlow`) or detach
+  (`deleteFlow` / edge panel **Detach**). Invalid flow drops are refused during the drag (`isValidConnection`); the
+  connection line is muted red. Selected flow lines render at 4 px stroke, same colour.
 - Delete on a **control node** removes it and splices its nodes into the parent (`then` before `else`, paths in
   order, loop body); **Delete with its nodes** removes them too.
 - Wrap in **`if`**, **`parallel`** (two or more siblings, one per path), or **`loop`** (default Kind `for` with

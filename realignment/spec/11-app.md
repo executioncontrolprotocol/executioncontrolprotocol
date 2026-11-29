@@ -74,15 +74,18 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   loop sends `then` to the next node of its list; an `if` or `parallel` has no line off the structure, each side or
   path starts at its handle (`flow-then`, `flow-else`, `flow-path-N`) and its last node ends at the join; a loop sends
   `flow-each` to its first body node and its own `then` to what follows it. Tints: grey sequence and parallel,
-  green `then`, red `else`, indigo loop body (a side tint wins over indigo). Flow lines are not selectable or
-  editable in this release: a drop on a flow handle edits nothing.
+  green `then`, red `else`, indigo loop body (a side tint wins over indigo). **Flow editing** splices the manifest
+  tree in `packages/app/src/graph/flow-edit.ts`: draw between flow ports moves the target chain; delete detaches the
+  suffix as separate `detached` roots; invalid drops are refused during the drag (`isValidConnection`) and leave the
+  manifest unchanged.
 - **Connectivity (graph).** C1: every `$ref` / `$state` in step or control `input` (including nested
   paths, merge-port lists, and `$script.params`) is drawn as a **data branch** from its producer
   (execution inputs, step `as`, loop `item` / `index`). Branches after a loop carry arrays; the graph shows that on the reading
   port type (`T[]`). Literal-only inputs have no branch. Order is shown by flow lines, not data branches. A
   `detached` step has a badge and no required connector.
 - Every canvas edit is a pure function `(manifest, action) → manifest` in `packages/app/src/graph/`.
-- Flow lines and flow ports are never selected, configured, or connected to by hand in this release.
+- Flow lines are selectable (wider hit target); their panel shows the two ports and **Detach** (suffix to `detached`).
+  Data branches stay on `ecp-data` only.
 - **Delete** (key and menu) by selection:
 
   | Selection | Result |
@@ -90,7 +93,7 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   | Branch | Removes the `$ref` on the target input |
   | Step(s) | Removes them (the execution keeps at least one top-level step) |
   | Control node | Removes it and splices its nodes into the parent: `then` before `else`, paths in order, the loop body. The menu also offers **Delete with its nodes** |
-  | Flow line | Nothing; flow lines are derived and not selectable |
+  | Flow line | Detaches the target suffix into `detached` (join lines detach the whole successor chain) |
   | Inputs, Outputs, nothing | Nothing |
 
   **Delete** and **Backspace** apply the same rules to the canvas selection.
@@ -106,7 +109,7 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   - **Control node** also: **Add node in then** / **else** (`if`), **Add node in path N** and **Add
     path** (`parallel`), **Add node in the loop** (`loop`); and **Delete with its nodes**. A new node
     goes first in that list.
-  - **Edge**: Configure, Delete branch.
+  - **Edge**: Configure; **Delete branch** (`ecp-data`) or **Detach flow line** (`ecp-flow`).
   - **Empty canvas**: the capability menu; the node is inserted at the top level. To insert inside a side, a
     path or a loop body use the control node's menu (**Add node in then** and so on).
 
@@ -120,8 +123,9 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   (`if`, `parallel`, loop driver `items` / `count`). By source: a step output writes
   `state.<as>[.field]`; Inputs `state.<key>`; loop `item` / `index` → `state.<as>` /
   `state.<as>Index`. A drop is refused when the types don't fit or the reader would
-  run before the writer: loop `item` / `index` are readable only inside their loop. A drop on a flow
-  handle (`flow-*`) is refused and edits nothing (flow editing is a later step). A drop on empty canvas opens the capability menu and
+  run before the writer: loop `item` / `index` are readable only inside their loop. A drop between flow ports
+  splices the tree (`connectFlow`); invalid flow drops are refused and the line shows muted red while dragging.
+  A drop on empty canvas (or on a flow line) opens the capability menu and
   wires the first compatible port. If none is compatible, the step is still inserted, unwired.
 - Nodes can be dragged. Layout runs on open; dragged positions override it and are kept in the
   browser only, not in the manifest. An **Auto layout** control clears them.

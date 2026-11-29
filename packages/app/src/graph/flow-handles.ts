@@ -104,8 +104,3 @@ export function flowPortsForNode(node: Pick<ReactFlowNode, "type" | "data">): Fl
   }
 }
 
-/**
- * Reason shown when a flow line is drawn or removed: flow editing is not available yet, and the drop edits nothing.
- * @category App
- */
-export const FLOW_EDIT_DEFERRED = "Flow lines follow the manifest order; drawing and deleting them is not available yet"

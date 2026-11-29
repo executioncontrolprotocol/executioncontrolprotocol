@@ -10,7 +10,7 @@ import type { ReactFlowEdge } from "./types.js"
 
 /**
  * Canvas selection mapped to a delete edit: a start node (`if` / `parallel` / `loop`) is removed and its nodes stay,
- * a branch loses its `$ref`; a flow line is refused (flow editing is not available yet).
+ * a branch loses its `$ref`; a flow line detaches its suffix.
  * @category App
  */
 export type DeleteSelection =

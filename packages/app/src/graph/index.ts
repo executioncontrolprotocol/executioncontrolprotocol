@@ -21,9 +21,38 @@ export {
   type IfSideRef,
 } from "./if-sides.js"
 export {
+  autoFlowParamsForAttach,
+  connectFlow,
+  connectFlowTarget,
+  deleteFlow,
+  FLOW_EDIT_CYCLE,
+  FLOW_EDIT_DETACHED,
+  FLOW_EDIT_HANDLE,
+  FLOW_EDIT_IO,
+  FLOW_EDIT_JOIN,
+  FLOW_EDIT_LAST_STEP,
+  FLOW_EDIT_SELF,
+  flowConnectionRefusal,
+  flowDeletePreview,
+  hasIncomingFlow,
+  isValidFlowConnection,
+  placementForFlowEdge,
+  type ConnectFlowParams,
+} from "./flow-edit.js"
+export { flowEdgeAtPoint, flowEdgeAtPointInDocument } from "./flow-edge-hit.js"
+export {
+  CONNECTION_LINE_DATA_STROKE,
+  CONNECTION_LINE_DATA_WIDTH,
+  CONNECTION_LINE_FLOW_STROKE,
+  CONNECTION_LINE_FLOW_WIDTH,
+  CONNECTION_LINE_INVALID_STROKE,
+  CONNECTION_LINE_INVALID_WIDTH,
+  connectionLineStroke,
+  type ConnectionLineStrokeInput,
+} from "./connection-line-style.js"
+export {
   FLOW_DO_HANDLE,
   FLOW_EACH_HANDLE,
-  FLOW_EDIT_DEFERRED,
   FLOW_ELSE_HANDLE,
   FLOW_HANDLE_PREFIX,
   FLOW_IF_THEN_HANDLE,

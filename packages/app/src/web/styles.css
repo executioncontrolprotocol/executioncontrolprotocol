@@ -522,10 +522,6 @@
     border: 1.6px solid #22d3ee;
   }
 
-  .react-flow__edge.ecp-rf-edge--flow {
-    pointer-events: none;
-  }
-
   .react-flow__edge.ecp-rf-edge--dimmed path.react-flow__edge-path {
     opacity: 0.3 !important;
   }

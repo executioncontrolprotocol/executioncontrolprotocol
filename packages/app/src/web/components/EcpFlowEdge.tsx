@@ -23,6 +23,7 @@ export function EcpFlowEdge({
   sourcePosition,
   targetPosition,
   data,
+  selected,
 }: EdgeProps) {
   const payload = data as ReactFlowFlowEdgeData | undefined
   const tint = payload?.tint ?? "sequence"
@@ -37,10 +38,10 @@ export function EcpFlowEdge({
       path={path}
       data-testid={`ecp-flow-edge-${id}`}
       data-tint={tint}
-      interactionWidth={0}
+      interactionWidth={36}
       style={{
         stroke: TINT_STROKE[tint],
-        strokeWidth: 3,
+        strokeWidth: selected ? 4 : 3,
         opacity: 0.85,
       }}
     />

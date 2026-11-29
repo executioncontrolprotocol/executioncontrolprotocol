@@ -5,7 +5,6 @@ import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 import type { ExecutionManifest } from "@executioncontrolprotocol/protocol"
 import { describe, expect, it } from "vitest"
-import { FLOW_EDIT_DEFERRED } from "../../src/graph/flow-handles.js"
 import {
   attachAfter,
   CONNECTION_EDIT_INSIDE,
@@ -19,6 +18,7 @@ import {
   detachedNodeIds,
   disconnectInput,
 } from "../../src/graph/connection-edit.js"
+import { flowEdges } from "../../src/graph/index.js"
 import { executionToReactFlow } from "../../src/graph/execution-to-reactflow.js"
 import { EXECUTION_ACCEPTS_NODE_ID } from "../../src/graph/io-from-schema.js"
 import { STRUCTURE_EDIT_EMPTY_STEPS, STRUCTURE_EDIT_STEP_NOT_FOUND } from "../../src/graph/structure-edit.js"
@@ -172,15 +172,12 @@ describe("connection-edit", () => {
     }
   })
 
-  it("deleteConnector refuses flow edges", () => {
-    const edge = {
-      id: "e",
-      source: "A",
-      target: "B",
-      data: { kind: "flow" as const, tint: "sequence" as const },
-    }
-    expect(deleteConnector(load("markers.ecp.json"), edge as never).reason).toBe(FLOW_EDIT_DEFERRED)
-    expect(connectorDeletePreview(load("markers.ecp.json"), edge as never)).toMatchObject({ ok: false })
+  it("deleteConnector routes flow edges to deleteFlow", () => {
+    const manifest = load("loop.ecp.json")
+    const flow = flowEdges(manifest).find((edge) => edge.target !== manifest.steps[0]!.id)!
+    const result = deleteConnector(manifest, flow as never)
+    expect(result.ok).toBe(true)
+    expect(connectorDeletePreview(manifest, flow as never).ok).toBe(true)
   })
 
   it("connectorDeletePreview accepts deletable data edges", () => {
@@ -523,14 +520,15 @@ describe("connection-edit", () => {
     expect(attachAfter(base, "A", "inner").reason).toBe(STRUCTURE_EDIT_STEP_NOT_FOUND)
   })
 
-  it("deleteConnector refuses a flow edge whatever its endpoints", () => {
+  it("deleteConnector refuses a bogus flow edge id", () => {
     const edge = {
       id: "e",
       source: "A",
       target: "B",
+      targetHandle: "flow-do",
       data: { kind: "flow" as const, tint: "sequence" as const },
     }
-    expect(deleteConnector(load("markers.ecp.json"), edge as never)).toMatchObject({ ok: false, reason: FLOW_EDIT_DEFERRED })
+    expect(deleteConnector(load("markers.ecp.json"), edge as never)).toMatchObject({ ok: false })
   })
 
   it("detachedNodeIds walks nested detached structures", () => {

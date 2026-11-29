@@ -2,7 +2,7 @@ import { copyFileSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { expect, test, type Page } from "@playwright/test"
-import { appUrl, startAppHarness, type AppE2eHarness, clickBranch } from "./support.js"
+import { appUrl, startAppHarness, type AppE2eHarness, clickBranch, selectFlowEdge } from "./support.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..")
 const branchLoopSource = path.join(repoRoot, "examples/branch-loop/branch-loop.ecp.json")
@@ -98,15 +98,19 @@ test.describe("Delete key", () => {
     await expect(page.locator(".react-flow__edge.ecp-rf-edge--selected")).toHaveCount(0)
   })
 
-  test("Delete does not remove a flow line (flow editing is not available yet)", async ({ page }) => {
+  test("Delete detaches a selected flow line", async ({ page }) => {
     await open(page)
-    const line = page.getByTestId("ecp-flow-edge-flow:retry:flow-each:tick")
-    await expect(line).toBeAttached({ timeout: 15_000 })
-    await line.click({ force: true })
+    await selectFlowEdge(page, "flow:retry:flow-each:tick")
     const before = readFileSync(branchLoopPath, "utf8")
     await page.keyboard.press("Delete")
-    expect(readFileSync(branchLoopPath, "utf8")).toBe(before)
-    await expect(line).toBeAttached()
+    await expect.poll(() => readFileSync(branchLoopPath, "utf8"), { timeout: 20_000 }).not.toBe(before)
+    await expect.poll(() => {
+      const manifest = JSON.parse(readFileSync(branchLoopPath, "utf8")) as {
+        detached?: { id: string }[]
+        steps: unknown[]
+      }
+      return manifest.detached?.some((node) => node.id === "tick") === true
+    }).toBe(true)
   })
 
   test("read-only replay ignores Delete", async ({ page }) => {

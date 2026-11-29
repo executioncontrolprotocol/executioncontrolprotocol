@@ -18,12 +18,20 @@ import {
 import type { ExecutionManifest, ValidationIssue } from "@executioncontrolprotocol/protocol"
 import {
   appendEmptyParallelPath,
+  connectFlow,
+  connectFlowTarget,
   connectInputAndAttach,
   connectInputTarget,
   dataConnectionRefusal,
   deleteConnector,
   deleteStep,
-  FLOW_EDIT_DEFERRED,
+  FLOW_DO_HANDLE,
+  FLOW_EDIT_HANDLE,
+  flowConnectionRefusal,
+  flowEdgeAtPointInDocument,
+  flowEdges,
+  isValidFlowConnection,
+  placementForFlowEdge,
   ifSidesByNodeId,
   isDataHandle,
   isFlowEdgeUntaken,
@@ -52,6 +60,7 @@ import { EXECUTION_ACCEPTS_NODE_ID, EXECUTION_RETURNS_NODE_ID } from "../../grap
 import { findNodePlacement } from "../../graph/manifest-walk.js"
 import { openCanvasContextMenu } from "../lib/canvas-context-menu.js"
 import { CanvasMenu, type CanvasMenuState } from "./CanvasMenu.js"
+import { EcpConnectionLine } from "./EcpConnectionLine.js"
 import { EcpDataEdge } from "./EcpDataEdge.js"
 import { EcpFlowEdge } from "./EcpFlowEdge.js"
 import { EcpControlNode, type EcpControlNodeData } from "./EcpControlNode.js"
@@ -295,6 +304,7 @@ function buildEdges(
     }
     if (edge.data.kind === "flow") {
       const dimmed = isFlowEdgeUntaken(edge, ifSides, run.choices)
+      const selected = edge.id === selectedEdge?.edgeId
       edges.push({
         id: edge.id,
         source: edge.source,
@@ -303,11 +313,13 @@ function buildEdges(
         targetHandle: edge.targetHandle,
         type: "ecp-flow",
         data: { ...edge.data },
-        className: `ecp-rf-edge--flow${dimmed ? " ecp-rf-edge--dimmed" : ""}`,
-        zIndex: 400,
-        selectable: false,
+        className: `ecp-rf-edge--flow${dimmed ? " ecp-rf-edge--dimmed" : ""}${selected ? " ecp-rf-edge--selected" : ""}`,
+        zIndex: selected ? 550 : 400,
+        interactionWidth: EDGE_INTERACTION_WIDTH,
+        selectable: true,
+        selected,
         deletable: false,
-        focusable: false,
+        focusable: true,
       })
     }
   }
@@ -492,9 +504,16 @@ function GraphCanvasBody({
     [hoveredEdgeId, selectedEdge?.edgeId],
   )
 
+  const derivedFlow = useMemo(() => flowEdges(manifest), [manifest])
+
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!connection.source || !connection.target) return
+      const flowTarget = connectFlowTarget(connection)
+      if (flowTarget) {
+        void applyEdit((current) => connectFlow(current, flowTarget))
+        return
+      }
       const target = connectInputTarget(connection)
       if (!target) return
       void applyEdit((current) => connectInputAndAttach(current, target))
@@ -507,8 +526,9 @@ function GraphCanvasBody({
       if (readOnly) return false
       const c = connection as Connection
       if (!c.source || !c.target) return false
-      // Flow lines are derived from the manifest tree; drawing one is refused until flow editing exists.
-      if (isFlowHandle(c.sourceHandle) || isFlowHandle(c.targetHandle)) return false
+      if (isFlowHandle(c.sourceHandle) || isFlowHandle(c.targetHandle)) {
+        return isValidFlowConnection(manifest, c)
+      }
       return isValidDataConnection(manifest, document, c)
     },
     [document, manifest, readOnly],
@@ -522,8 +542,16 @@ function GraphCanvasBody({
       const fromNode = state.fromNode
       if (!fromHandle || !fromNode) return
       if (isFlowHandle(fromHandle.id)) {
-        // Dropping a flow connection edits nothing; only a drop on another node reports why.
-        if (state.toNode != null) void applyEdit(() => ({ ok: false, reason: FLOW_EDIT_DEFERRED }))
+        if (state.toNode != null && state.isValid === false) {
+          const reason =
+            flowConnectionRefusal(manifest, {
+              source: fromNode.id,
+              target: state.toNode.id,
+              sourceHandle: fromHandle.id ?? "",
+              targetHandle: state.toHandle?.id ?? FLOW_DO_HANDLE,
+            }) ?? FLOW_EDIT_HANDLE
+          void applyEdit(() => ({ ok: false, reason }))
+        }
         return
       }
       if (!isDataHandle(fromHandle.id)) return
@@ -609,12 +637,27 @@ function GraphCanvasBody({
         }
       }}
       onEdgeMouseEnter={(_, edge) => {
-        if (edge.type === "ecp-data") setHoveredEdgeId(edge.id)
+        if (edge.type === "ecp-data" || edge.type === "ecp-flow") setHoveredEdgeId(edge.id)
       }}
       onEdgeMouseLeave={() => setHoveredEdgeId(undefined)}
       onEdgeContextMenu={(event, edge) => {
-        if (edge.type !== "ecp-data") return
+        if (edge.type !== "ecp-data" && edge.type !== "ecp-flow") return
         if (openCanvasContextMenu({ kind: "edge" }, event) === "edge") {
+          if (
+            edge.type === "ecp-flow" &&
+            !readOnly &&
+            onOpenCapabilityMenu
+          ) {
+            const flowEdgeRecord = derivedFlow.find((entry) => entry.id === edge.id)
+            if (flowEdgeRecord) {
+              onOpenCapabilityMenu(
+                event.clientX,
+                event.clientY,
+                placementForFlowEdge(manifest, flowEdgeRecord),
+              )
+              return
+            }
+          }
           setMenu({
             kind: "edge",
             edgeId: edge.id,
@@ -626,16 +669,20 @@ function GraphCanvasBody({
       onConnect={onConnect}
       onConnectEnd={onConnectEnd}
       isValidConnection={isValidConnection}
+      connectionLineComponent={EcpConnectionLine}
       onPaneContextMenu={(event) => {
         openCanvasContextMenu({ kind: "pane" }, event)
         const project = screenToFlowRef.current
         if (!project || readOnly || !onOpenCapabilityMenu) return
         const flow = project({ x: event.clientX, y: event.clientY })
-        const placement = topLevelPlacement(manifest, selectedId)
+        const hitFlow = flowEdgeAtPointInDocument(document, derivedFlow, flow)
+        const placement = hitFlow
+          ? placementForFlowEdge(manifest, hitFlow)
+          : topLevelPlacement(manifest, selectedId)
         onOpenCapabilityMenu(event.clientX, event.clientY, placement, undefined, undefined, flow)
       }}
       onEdgeClick={(_, edge) => {
-        if (edge.type !== "ecp-data") return
+        if (edge.type !== "ecp-data" && edge.type !== "ecp-flow") return
         onSelect(undefined)
         onSelectSteps([])
         onSelectEdge({ edgeId: edge.id })

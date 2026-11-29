@@ -251,3 +251,39 @@ export async function clickBranch(
   })
   await page.mouse.click(point.x, point.y, { button: options.button ?? "left" })
 }
+
+/**
+ * Left-select a React Flow edge and wait until the workspace records `data-selected-edge`.
+ * @category App
+ */
+export async function selectFlowEdge(
+  page: import("@playwright/test").Page,
+  edgeId: string,
+): Promise<void> {
+  const { expect } = await import("@playwright/test")
+  const edge = page.locator(`.react-flow__edge[data-id="${edgeId}"]`)
+  await expect(edge).toBeAttached({ timeout: 15_000 })
+  await clickBranch(page, edge)
+  const deadline = Date.now() + 3_000
+  while (Date.now() < deadline) {
+    const selected = await page.getByTestId("workspace").getAttribute("data-selected-edge")
+    if (selected === edgeId) return
+    await page.waitForTimeout(80)
+  }
+  const point = await edge.evaluate((element) => {
+    const path =
+      element.querySelector("path.react-flow__edge-interaction") ??
+      element.querySelector("path.react-flow__edge-path") ??
+      element.querySelector("path")
+    if (!(path instanceof SVGPathElement)) return null
+    const matrix = path.getScreenCTM()
+    if (!matrix) return null
+    const local = path.getPointAtLength(path.getTotalLength() / 2)
+    return {
+      x: local.x * matrix.a + local.y * matrix.c + matrix.e,
+      y: local.x * matrix.b + local.y * matrix.d + matrix.f,
+    }
+  })
+  if (point) await page.mouse.click(point.x, point.y)
+  await expect(page.getByTestId("workspace")).toHaveAttribute("data-selected-edge", edgeId, { timeout: 10_000 })
+}

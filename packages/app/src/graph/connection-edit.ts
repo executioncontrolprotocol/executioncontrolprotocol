@@ -1,7 +1,7 @@
 import type { ExecutionManifest, IfNode, LoopNode, Node, ParallelNode, StepNode } from "@executioncontrolprotocol/protocol"
 import { EXECUTION_ACCEPTS_NODE_ID, EXECUTION_RETURNS_NODE_ID } from "./io-from-schema.js"
 import { OUTPUT_HANDLE_ID, longestMatchingPortId } from "./extract-data-edges.js"
-import { FLOW_EDIT_DEFERRED } from "./flow-handles.js"
+import { autoFlowParamsForAttach, connectFlow, deleteFlow } from "./flow-edit.js"
 import {
   addCapabilityStep,
   placementForConnectionOrigin,
@@ -344,7 +344,7 @@ export function deleteConnector(
   manifest: ExecutionManifest,
   edge: ReactFlowEdge,
 ): StructureEditResult {
-  if (edge.data.kind === "flow") return { ok: false, reason: FLOW_EDIT_DEFERRED }
+  if (edge.data.kind === "flow") return deleteFlow(manifest, edge)
   const data = edge.data
   if (edge.target === EXECUTION_RETURNS_NODE_ID || !data.bindingPath) {
     return { ok: false, reason: CONNECTION_EDIT_NOT_BINDING }
@@ -499,7 +499,18 @@ export function connectInputAndAttach(
     target.targetStepId,
   )
   if (!placed.ok) return placed
-  return connectInput(placed.manifest, target)
+  const wired = connectInput(placed.manifest, target)
+  if (!wired.ok) return wired
+  const flowParams = autoFlowParamsForAttach(
+    wired.manifest,
+    target.sourceNodeId,
+    target.sourceHandle,
+    target.targetStepId,
+  )
+  if (!flowParams) return wired
+  const flowed = connectFlow(wired.manifest, flowParams)
+  if (!flowed.ok) return wired
+  return flowed
 }
 
 /** Whether `handle` is an input port the target accepts a branch on (loop drivers and `repeat` depend on the mode). */

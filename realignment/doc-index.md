@@ -21,7 +21,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
 | Examples | 16 |
-| Other | 44 |
+| Other | 45 |
 
 ## All files
 
@@ -146,6 +146,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/file-service-pr1.md` | Other | current |
 | `.changeset/flow-ports-commit-1.md` | Other | current |
 | `.changeset/flow-ports-commit-2.md` | Other | current |
+| `.changeset/flow-ports-commit-3.md` | Other | current |
 | `.changeset/graph-connectivity.md` | Other | current |
 | `.changeset/graph-model.md` | Other | current |
 | `.changeset/host-auto-start.md` | Other | current |

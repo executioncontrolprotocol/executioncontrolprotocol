@@ -4,6 +4,7 @@ import type { ReactFlowEdge } from "../../graph/index.js"
 import type { AddStepPlacement } from "../../graph/index.js"
 import {
   connectorDeletePreview,
+  flowDeletePreview,
   findStructure,
   unwrapStructure,
   wrapSelectionIds,
@@ -140,7 +141,9 @@ export function CanvasMenu({
   const edgeRecord = state.kind === "edge" ? edges.find((edge) => edge.id === state.edgeId) : undefined
   const deletePreview =
     state.kind === "edge" && edgeRecord
-      ? connectorDeletePreview(manifest, edgeRecord)
+      ? edgeRecord.data.kind === "flow"
+        ? flowDeletePreview(manifest, edgeRecord)
+        : connectorDeletePreview(manifest, edgeRecord)
       : { ok: false as const, reason: "" }
 
   const open = (placement: AddStepPlacement) => () => onOpenCapabilityMenu?.(state.clientX, state.clientY, placement)
@@ -179,10 +182,10 @@ export function CanvasMenu({
           configureItem,
           {
             id: "delete-connector",
-            label: "Delete branch",
+            label: edgeRecord?.data.kind === "flow" ? "Detach flow line" : "Delete branch",
             action: onDeleteConnector,
             disabled: !deletePreview.ok,
-            title: deletePreview.ok ? undefined : deletePreview.reason,
+            title: deletePreview.ok ? undefined : "reason" in deletePreview ? deletePreview.reason : undefined,
           },
         ]
   } else if (readOnly) {

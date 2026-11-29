@@ -1,10 +1,8 @@
 import type { ExecutionManifest, Node } from "@executioncontrolprotocol/protocol"
 import { describe, expect, it } from "vitest"
 import {
-  connectorDeletePreview,
   deleteConnector,
-  executionToReactFlow,
-  FLOW_EDIT_DEFERRED,
+  flowDeletePreview,
   flowEdges,
   ifSidesByNodeId,
   isFlowEdgeUntaken,
@@ -122,15 +120,14 @@ describe("isFlowEdgeUntaken", () => {
   })
 })
 
-describe("flow lines are not editable yet", () => {
-  const doc = executionToReactFlow(manifest)
-  const flow = doc.edges.find((edge) => edge.data.kind === "flow")!
+describe("flow line delete", () => {
+  const flow = flowEdges(manifest).find((edge) => edge.target === "after")!
 
-  it("refuses to delete a flow line and says why", () => {
-    expect(deleteConnector(manifest, flow)).toMatchObject({ ok: false, reason: FLOW_EDIT_DEFERRED })
+  it("detaches a non-join flow suffix", () => {
+    expect(deleteConnector(manifest, flow).ok).toBe(true)
   })
 
-  it("refuses a delete preview for a flow line", () => {
-    expect(connectorDeletePreview(manifest, flow)).toMatchObject({ ok: false })
+  it("previews a deletable flow line", () => {
+    expect(flowDeletePreview(manifest, flow).ok).toBe(true)
   })
 })
