@@ -238,11 +238,6 @@ export interface ReactFlowFlowEdgeData {
   tint: FlowEdgeTint
   /** Target `do` is a join for an `if` / `parallel`. */
   joinTarget?: boolean
-  /**
-   * Absolute Y for a loop `then` detour (horizontal segment below the loop body). Set during layout when the body
-   * is non-empty.
-   */
-  detourY?: number
 }
 
 /**

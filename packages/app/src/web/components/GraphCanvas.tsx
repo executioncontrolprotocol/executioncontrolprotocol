@@ -698,7 +698,6 @@ function GraphCanvasBody({
       nodesDraggable
       nodesConnectable={!readOnly}
       elementsSelectable
-      elevateEdgesOnSelect
       edgesFocusable
       minZoom={0.1}
       proOptions={{ hideAttribution: true }}

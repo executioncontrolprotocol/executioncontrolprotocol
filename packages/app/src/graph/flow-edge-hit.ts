@@ -1,10 +1,8 @@
 import { getBezierPath, Position } from "@xyflow/react"
 import type { ExecutionManifest } from "@executioncontrolprotocol/protocol"
 import { executionToReactFlow } from "./execution-to-reactflow.js"
-import { loopThenDetourPath } from "./flow-edge-path.js"
 import type { ReactFlowFlowEdge } from "./flow-edges.js"
 import { flowEdges } from "./flow-edges.js"
-import { FLOW_THEN_HANDLE } from "./flow-handles.js"
 import { flowPortsForNode } from "./flow-handles.js"
 import { nodeBodyMetrics, nodeHeaderHeight } from "./node-body-metrics.js"
 import { NODE_FLOW_PAD_TOP, NODE_PORT_ROW_HEIGHT } from "./node-body-metrics.js"
@@ -90,10 +88,6 @@ function pathForFlowEdge(document: ReactFlowDocument, edge: ReactFlowFlowEdge): 
   if (!source || !target) return ""
   const sourcePoint = handleCenter(source, edge.sourceHandle ?? "", "source")
   const targetPoint = handleCenter(target, edge.targetHandle ?? "", "target")
-  const detourY = edge.data.detourY
-  if (detourY !== undefined && edge.sourceHandle === FLOW_THEN_HANDLE) {
-    return loopThenDetourPath(sourcePoint.x, sourcePoint.y, targetPoint.x, targetPoint.y, detourY)
-  }
   const [path] = getBezierPath({
     sourceX: sourcePoint.x,
     sourceY: sourcePoint.y,

@@ -184,8 +184,7 @@ path, or a loop's `item` / `index` from outside the body.
   parent chain in order) or "with its nodes".
 - **Layout:** left to right along flow; `if` sides and `parallel` paths stacked above / below the line between the
   control node and its join (as in the if / else mockup); a loop body laid out to the right of the loop node between
-  it and the node its `then` feeds. The loop's `then` line is routed below the body (down, across, up) so it never
-  reads as feeding a node inside the loop.
+  it and the node its `then` feeds.
 
 ## Changes from `draft/graph-model-tunnels`
 
@@ -254,8 +253,9 @@ Kind; Core group; `detached`; the tree executor; the run record and events.
 3. **Removed fields fail at the schema.** `if.as` and `parallel` `as` / `accepts` / `input` are not in the
    execution schema: `ECP_MANIFEST_INVALID` at that property, with the suggestion "if and parallel no longer pass
    values through; read the source output."
-4. **Layout** extends `tree-layout.ts` (no end-marker column); node heights include the FLOW rows; the loop's `then`
-   line takes a detour below the body.
+4. **Layout** extends `tree-layout.ts` (no end-marker column); node heights include the FLOW rows. Every line is
+   React Flow's default bezier between its handles (no routed paths, detours or lanes), and nodes always render above
+   lines, selected or not: a line that passes a node goes behind it.
 5. **Node header** shows title, capability id and one definition line only; a step's `as` / mode stays in the panel.
    Data labels share a row: each side gets at most half, with an ellipsis and the full text as a tooltip.
 6. **Connection line** takes the colour of the port it is drawn from (grey flow, green / red / indigo for

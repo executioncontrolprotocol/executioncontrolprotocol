@@ -3,16 +3,7 @@
  * @category App
  */
 export { executionToReactFlow } from "./execution-to-reactflow.js"
-export { loopThenDetourPath } from "./flow-edge-path.js"
 export { flowEdges, flowEdgeId, joinTargetIds, type ReactFlowFlowEdge } from "./flow-edges.js"
-export {
-  LOOP_THEN_DETOUR_GAP,
-  annotateLoopThenDetours,
-  loopBodyBottomY,
-  loopThenDetourY,
-  loopsInManifest,
-  manifestNodeIdsInList,
-} from "./loop-then-detour.js"
 export {
   ifSidesByNodeId,
   isFlowEdgeUntaken,

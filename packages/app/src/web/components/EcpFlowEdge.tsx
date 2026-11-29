@@ -1,5 +1,4 @@
 import { BaseEdge, getBezierPath, type EdgeProps } from "@xyflow/react"
-import { loopThenDetourPath } from "../../graph/flow-edge-path.js"
 import type { FlowEdgeTint, ReactFlowFlowEdgeData } from "../../graph/types.js"
 
 const TINT_STROKE: Record<FlowEdgeTint, string> = {
@@ -27,11 +26,7 @@ export function EcpFlowEdge({
 }: EdgeProps) {
   const payload = data as ReactFlowFlowEdgeData | undefined
   const tint = payload?.tint ?? "sequence"
-  const detourY = payload?.detourY
-  const path =
-    detourY !== undefined
-      ? loopThenDetourPath(sourceX, sourceY, targetX, targetY, detourY)
-      : getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })[0]
+  const [path] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
   return (
     <BaseEdge
       id={id}

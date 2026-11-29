@@ -15,6 +15,10 @@ The encoder is pure: it takes a v2 execution manifest and optional capability sc
 - **`ecp-data`** (`extract-data-edges.ts`): a branch from one data output to one data input; a `$ref` / `$state`
   binding only. 1.6 px cyan, port to port, never implies order.
 
+Every line, including the connection line while drawing, is React Flow's default bezier between its two handles:
+no routed paths, detours, lanes or offsets. Nodes render at `zIndex` 1000 and every edge below that, selected or
+not (no `elevateEdgesOnSelect`), so a line passing a node goes behind it.
+
 There are no end markers, tunnels or rail. `control` edges exist only inside the encoder and are never published.
 
 ## Node body

@@ -10,7 +10,6 @@ import {
 } from "./io-from-schema.js"
 import { jsonSchemaObjectProperties } from "./json-schema.js"
 import { flowEdges, joinTargetIds } from "./flow-edges.js"
-import { annotateLoopThenDetours, loopsInManifest } from "./loop-then-detour.js"
 import {
   documentBounds,
   treeLayoutReactFlowDocument,
@@ -336,8 +335,7 @@ export function executionToReactFlow(
     nextTop += bounds.maxY - bounds.minY + TREE_DETACHED_GAP
   }
 
-  const loops = loopsInManifest(steps)
-  const edges = annotateLoopThenDetours(loops, flowNodes, [...flow, ...dataEdges])
+  const edges = [...flow, ...dataEdges]
 
   return { nodes: flowNodes, edges }
 }

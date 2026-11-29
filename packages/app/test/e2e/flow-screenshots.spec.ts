@@ -9,8 +9,8 @@ import { appUrl, startAppHarness, type AppE2eHarness } from "./support.js"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..")
 const ifElseSource = path.join(repoRoot, "examples/patterns/if-else.ecp.json")
 const ifInLoopSource = path.join(repoRoot, "examples/patterns/if-in-loop.ecp.json")
-/** Review copies of the screenshots (outside the repo); only written when this directory exists. */
-const REVIEW_DIR = "C:\\Workspaces\\agent-os\\work\\ecp\\cursor"
+/** Optional directory that also receives copies of the screenshots, for review outside Playwright's output. */
+const REVIEW_DIR = process.env.ECP_SCREENSHOT_DIR
 
 // Retina capture: the mockups are drawn at 1x and compared by eye.
 test.use({ viewport: { width: 1500, height: 760 }, deviceScaleFactor: 2 })
@@ -46,7 +46,7 @@ test.describe("Flow ports screenshots (if / else and if in a loop)", () => {
     const file = testInfo.outputPath(name)
     await page.getByTestId("graph-canvas").screenshot({ path: file })
     expect(existsSync(file)).toBe(true)
-    if (existsSync(REVIEW_DIR)) {
+    if (REVIEW_DIR) {
       mkdirSync(REVIEW_DIR, { recursive: true })
       copyFileSync(file, path.join(REVIEW_DIR, name))
     }
@@ -118,17 +118,63 @@ test.describe("Flow ports screenshots (if / else and if in a loop)", () => {
       "color",
       "rgb(194, 151, 255)",
     )
-    const detourPath = await page
+    // Every line is React Flow's default bezier: one cubic segment, no routed detours.
+    const loopThenPath = await page
       .locator('.react-flow__edge[data-id="flow:each-order:flow-then:notify"] path.react-flow__edge-path')
       .getAttribute("d")
-    expect(detourPath ?? "").toMatch(/^M /)
-    expect(detourPath ?? "").not.toMatch(/C[\d. -]+,[\d. -]+,[\d. -]+/)
-    const doc = executionToReactFlow(manifest)
-    const loopThen = doc.edges.find(
-      (edge) => edge.data.kind === "flow" && edge.id === "flow:each-order:flow-then:notify",
-    )
-    expect(loopThen?.data.kind === "flow" && loopThen.data.detourY).toBeGreaterThan(0)
+    expect(loopThenPath ?? "").toMatch(/^M[^LQ]*C[^LQ]*$/)
 
     await capture(page, "flow-ports-c2-if-in-loop.png", testInfo)
+  })
+
+  /** Points along every rendered line that fall well inside a node's box, where the node must be on top. */
+  async function linePointsOverNodes(page: Page): Promise<{ edge: string; covered: boolean }[]> {
+    return page.evaluate(() => {
+      const nodes = [...document.querySelectorAll<HTMLElement>(".react-flow__node")].map((node) =>
+        node.getBoundingClientRect(),
+      )
+      const inset = 8
+      const results: { edge: string; covered: boolean }[] = []
+      for (const path of document.querySelectorAll<SVGPathElement>(".react-flow__edge path.react-flow__edge-path")) {
+        const edge = path.closest(".react-flow__edge")?.getAttribute("data-id") ?? "?"
+        const ctm = path.getScreenCTM()
+        if (!ctm) continue
+        const length = path.getTotalLength()
+        for (let at = 0; at <= length; at += 6) {
+          const local = path.getPointAtLength(at)
+          const point = new DOMPoint(local.x, local.y).matrixTransform(ctm)
+          const inside = nodes.some(
+            (box) =>
+              point.x > box.left + inset &&
+              point.x < box.right - inset &&
+              point.y > box.top + inset &&
+              point.y < box.bottom - inset,
+          )
+          if (!inside) continue
+          const top = document.elementFromPoint(point.x, point.y)
+          results.push({ edge, covered: Boolean(top?.closest(".react-flow__node")) })
+        }
+      }
+      return results
+    })
+  }
+
+  test("nodes are always drawn above lines, selected or not", async ({ page }) => {
+    await open(page, ifInLoopPath)
+    await page.waitForTimeout(800)
+    const check = async (state: string): Promise<void> => {
+      const points = await linePointsOverNodes(page)
+      // if-in-loop has lines that pass behind nodes (the loop's then line, the item into Pick standard).
+      expect(points.length, `${state}: some line passes behind a node`).toBeGreaterThan(0)
+      expect(
+        points.filter((point) => !point.covered),
+        `${state}: line drawn above a node`,
+      ).toEqual([])
+    }
+    await check("nothing selected")
+    await page.locator('.react-flow__edge[data-id="flow:each-order:flow-then:notify"]').click({ force: true })
+    await check("flow line selected")
+    await page.getByTestId("ecp-loop-each-order").click()
+    await check("node selected")
   })
 })
