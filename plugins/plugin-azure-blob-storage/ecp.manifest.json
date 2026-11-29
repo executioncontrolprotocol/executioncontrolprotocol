@@ -69,19 +69,19 @@
     }
   ],
   "entry": "./dist/index.js",
-  "hash": "58a64441995ae131c1683ac39bd12330629607e7ed364ab2a02bedd1aa04fe74",
+  "hash": "c9cc8769d2608a321a6c9b60323497e45198c657e069a4ed9eb009024802cfb2",
   "plugin": {
     "description": "Blob storage for executions that persist media, share time-limited links, bring stored objects into a run as artifacts, or remove blobs after use. The config object holds either a connection string or an account name and key (as secret references), plus an optional default container. Node hosts only.",
     "id": "@executioncontrolprotocol/azure-blob-storage",
     "package": "@executioncontrolprotocol/azure-blob-storage",
     "summary": "Upload, download, delete and mint SAS URLs for Azure Blob Storage.",
-    "version": "0.60.0"
+    "version": "0.61.0"
   },
   "pluginSchema": {
-    "hash": "e60d16854ac4c7484cc1984cb51df948b2fe876f7d15b08d02147351db874ef3",
+    "hash": "3b58dffb74d2f02d6cdd86c41599b0b4129255bcb68b9f58dea60605ec4ebe5f",
     "path": "./ecp.schema.json"
   },
   "schema": "@executioncontrolprotocol.plugin-manifest",
-  "sdkVersion": "0.60.0",
+  "sdkVersion": "0.61.0",
   "version": "2.0"
 }
