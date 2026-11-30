@@ -7,7 +7,9 @@ import {
   FLOW_EACH_HANDLE,
   FLOW_ELSE_HANDLE,
   FLOW_IF_THEN_HANDLE,
+  FLOW_PATH_HANDLE_PREFIX,
   FLOW_THEN_HANDLE,
+  placementForFlowOrigin,
   autoFlowParamsForAttach,
   connectFlow,
   connectInputAndAttach,
@@ -302,5 +304,54 @@ describe("flowEdgeId", () => {
     const base = manifest([step("a"), step("b")])
     const edge = flowEdges(base)[0]!
     expect(edge.id).toBe(flowEdgeId(edge.source, edge.sourceHandle!, edge.target))
+  })
+})
+
+describe("placementForFlowOrigin", () => {
+  it("maps each flow out handle and refuses do", () => {
+    const base = manifest([
+      step("a"),
+      {
+        type: "loop",
+        id: "each-order",
+        mode: "forEach",
+        as: "order",
+        input: { items: { $ref: "state.orders" } },
+        steps: [step("body")],
+      },
+      {
+        type: "if",
+        id: "gate",
+        expression: "true",
+        then: [step("t")],
+        else: [step("e")],
+      },
+      {
+        type: "parallel",
+        id: "fan",
+        paths: [[step("p1")], [step("p2")]],
+      },
+    ])
+    expect(placementForFlowOrigin(base, EXECUTION_ACCEPTS_NODE_ID, FLOW_THEN_HANDLE)).toEqual({
+      kind: "before",
+      nodeId: "a",
+    })
+    expect(placementForFlowOrigin(base, "a", FLOW_THEN_HANDLE)).toEqual({ kind: "after", nodeId: "a" })
+    expect(placementForFlowOrigin(base, "each-order", FLOW_THEN_HANDLE)).toEqual({ kind: "after", nodeId: "each-order" })
+    expect(placementForFlowOrigin(base, "each-order", FLOW_EACH_HANDLE)).toEqual({ kind: "loop-body", loopId: "each-order" })
+    expect(placementForFlowOrigin(base, "gate", FLOW_IF_THEN_HANDLE)).toEqual({ kind: "then-side", ifId: "gate" })
+    expect(placementForFlowOrigin(base, "gate", FLOW_ELSE_HANDLE)).toEqual({ kind: "else-side", ifId: "gate" })
+    expect(placementForFlowOrigin(base, "fan", `${FLOW_PATH_HANDLE_PREFIX}2`)).toEqual({
+      kind: "path-side",
+      parallelId: "fan",
+      pathIndex: 1,
+    })
+    expect(placementForFlowOrigin(base, "ship", FLOW_DO_HANDLE)).toBeUndefined()
+    expect(placementForFlowOrigin(base, "missing", FLOW_THEN_HANDLE)).toBeUndefined()
+  })
+
+  it("uses top when Inputs then has no steps", () => {
+    const empty = manifest([])
+    expect(placementForFlowOrigin(empty, EXECUTION_ACCEPTS_NODE_ID, FLOW_THEN_HANDLE)).toEqual({ kind: "top" })
   })
 })

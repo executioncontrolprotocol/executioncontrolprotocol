@@ -28,6 +28,7 @@ export {
   hasIncomingFlow,
   isValidFlowConnection,
   placementForFlowEdge,
+  placementForFlowOrigin,
   type ConnectFlowParams,
 } from "./flow-edit.js"
 export { flowEdgeAtPoint, flowEdgeAtPointInDocument } from "./flow-edge-hit.js"
@@ -285,6 +286,13 @@ export {
   type NodePosition,
   type PositionOverrides,
 } from "./positions.js"
+export {
+  dropPositionOverridesForIds,
+  nodeIdsLeavingDetached,
+  nodeIdsNewlyDetached,
+  positionOverridesAfterStructuralEdit,
+  positionOverridesForNodeIds,
+} from "./detach-positions.js"
 export {
   ReactFlowRunProgress,
   reactFlowRunProgress,

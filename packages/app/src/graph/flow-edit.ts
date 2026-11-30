@@ -398,3 +398,46 @@ export function placementForFlowEdge(
 ): AddStepPlacement {
   return { kind: "before", nodeId: edge.target }
 }
+
+/**
+ * Insertion placement when drawing from a flow out handle onto empty canvas.
+ * Refuses `do` and unknown handles.
+ * @category App
+ */
+export function placementForFlowOrigin(
+  manifest: ExecutionManifest,
+  nodeId: string,
+  handleId: string,
+): AddStepPlacement | undefined {
+  if (handleId === FLOW_DO_HANDLE || !isFlowHandle(handleId)) return undefined
+  const draft = cloneManifest(manifest)
+  const slot = resolveInsertSlot(draft, nodeId, handleId)
+  if ("ok" in slot) return undefined
+
+  if (nodeId === EXECUTION_ACCEPTS_NODE_ID && handleId === FLOW_THEN_HANDLE) {
+    const first = draft.steps[0]
+    if (!first) return { kind: "top" }
+    return { kind: "before", nodeId: first.id }
+  }
+  const sourceHit = locateManifestNode(draft, nodeId)
+  if (!sourceHit) return undefined
+  const sourceNode = sourceHit.node
+
+  if (isStepNode(sourceNode) && handleId === FLOW_THEN_HANDLE) {
+    return { kind: "after", nodeId: sourceNode.id }
+  }
+  if (sourceNode.type === "loop") {
+    if (handleId === FLOW_EACH_HANDLE) return { kind: "loop-body", loopId: sourceNode.id }
+    if (handleId === FLOW_THEN_HANDLE) return { kind: "after", nodeId: sourceNode.id }
+  }
+  if (sourceNode.type === "if") {
+    if (handleId === FLOW_IF_THEN_HANDLE) return { kind: "then-side", ifId: sourceNode.id }
+    if (handleId === FLOW_ELSE_HANDLE) return { kind: "else-side", ifId: sourceNode.id }
+  }
+  if (sourceNode.type === "parallel" && handleId.startsWith(FLOW_PATH_HANDLE_PREFIX)) {
+    const pathIndex =
+      Number.parseInt(handleId.slice(FLOW_PATH_HANDLE_PREFIX.length), 10) - 1
+    return { kind: "path-side", parallelId: sourceNode.id, pathIndex }
+  }
+  return undefined
+}
