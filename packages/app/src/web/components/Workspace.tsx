@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Braces, CheckCircle2, History, Network, Play, ShieldAlert, TriangleAlert } from "lucide-react"
-import type { RunDetail } from "@executioncontrolprotocol/protocol"
+import type { ExecutionManifest, RunDetail } from "@executioncontrolprotocol/protocol"
 import { nodeErrorIssues, type AppHostClient } from "../../client/index.js"
 import {
   addCapabilityStep,
@@ -15,6 +15,9 @@ import {
   type ReactFlowDocument,
   deleteSelection,
   isStructureHeaderSelection,
+  nodeIdsLeavingDetached,
+  nodeIdsNewlyDetached,
+  positionOverridesAfterStructuralEdit,
   type DeleteSelection,
   type RunGraphState,
 } from "../../graph/index.js"
@@ -159,6 +162,21 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
   const startRun = live.start
   const applyManifestEdit = editor.applyEdit
   const structureEditError = editor.structureError
+
+  // A node that becomes detached (any edit, undo, redo or a change on disk) stays where it was drawn; a node that
+  // rejoins the flow drops its pin and lays out with the flow again. Layout effect: pinned before the browser paints.
+  const previousGraph = useRef<{ manifest?: ExecutionManifest; document?: ReactFlowDocument }>({})
+  useLayoutEffect(() => {
+    const previous = previousGraph.current
+    previousGraph.current = { manifest: workingManifest, document: encoded.document }
+    if (!previous.manifest || !previous.document || !workingManifest || previous.manifest === workingManifest) return
+    const newly = nodeIdsNewlyDetached(previous.manifest, workingManifest)
+    const leaving = nodeIdsLeavingDetached(previous.manifest, workingManifest)
+    if (newly.size === 0 && leaving.size === 0) return
+    const before = previous.manifest
+    const canvas = previous.document
+    commitOverrides((current) => positionOverridesAfterStructuralEdit(before, workingManifest, canvas, current))
+  }, [commitOverrides, encoded.document, workingManifest])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

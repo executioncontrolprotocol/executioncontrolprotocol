@@ -329,11 +329,20 @@ describe("flowEdges: loop", () => {
     expect(joinTargetIds(edges)).toEqual(new Set(["ship"]))
   })
 
-  it("gives the enclosing if side's tint priority over the loop's indigo", () => {
+  it("keeps a loop body indigo on an if side, and tints the loop's then with the side into the join", () => {
     const edges = flowEdges(manifest([ifNode("g", [forEach("each", [step("b1"), step("b2")])], [step("e")]), step("z")]))
-    expect(find(edges, "each", "flow-each", "b1").data.tint).toBe("then")
-    expect(find(edges, "b1", "flow-then", "b2").data.tint).toBe("then")
-    expect(find(edges, "each", "flow-then", "z").data.tint).toBe("sequence")
+    expect(find(edges, "each", "flow-each", "b1").data.tint).toBe("loop")
+    expect(find(edges, "b1", "flow-then", "b2").data.tint).toBe("loop")
+    expect(find(edges, "each", "flow-then", "z").data.tint).toBe("then")
+  })
+
+  it("tints a loop's then by the list it sits in: side, loop body or main flow", () => {
+    const notLast = flowEdges(manifest([ifNode("g", [step("t")], [forEach("each", [step("b")]), step("e2")]), step("z")]))
+    expect(find(notLast, "each", "flow-then", "e2").data.tint).toBe("else")
+    const nested = flowEdges(manifest([forEach("outer", [forEach("inner", [step("b")]), step("after")])]))
+    expect(find(nested, "inner", "flow-then", "after").data.tint).toBe("loop")
+    const root = flowEdges(manifest([forEach("each", [step("b")]), step("z")]))
+    expect(find(root, "each", "flow-then", "z").data.tint).toBe("sequence")
   })
 
   it("walks a loop that is last in an if side up to the if's join", () => {
@@ -384,6 +393,21 @@ describe("flowEdges: pattern examples", () => {
     expect(edges.length).toBeGreaterThan(0)
     expect(edges.every((edge) => edge.targetHandle === "flow-do")).toBe(true)
     expect(new Set(edges.map((edge) => edge.id)).size).toBe(edges.length)
+  })
+
+  it("tints nested-foreach-branch: side colours into the join, nested structures in their own colours", () => {
+    const edges = flowEdges(
+      JSON.parse(readFileSync(path.join(patternsDir, "nested-foreach-branch.ecp.json"), "utf8")) as ExecutionManifest,
+    )
+    const tint = (source: string, handle: string, target: string) => find(edges, source, handle, target).data.tint
+    expect(tint("shipping", "flow-then", "express-prep")).toBe("then")
+    expect(tint("express-prep", "flow-path-1", "pick")).toBe("parallel")
+    expect(tint("pick", "flow-then", "ship")).toBe("then")
+    expect(tint("label-print", "flow-then", "ship")).toBe("then")
+    expect(tint("shipping", "flow-else", "batch-wait")).toBe("else")
+    expect(tint("batch-wait", "flow-each", "slot")).toBe("loop")
+    expect(tint("batch-wait", "flow-then", "ship")).toBe("else")
+    expect(tint("each-order", "flow-then", "notify")).toBe("sequence")
   })
 
   it("if-in-loop: the if joins at Ship, Ship ends the body, the loop continues to Notify", () => {
