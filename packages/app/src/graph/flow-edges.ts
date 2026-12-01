@@ -80,7 +80,7 @@ function walkNode(walk: Walk, node: Node, next: string | undefined, tint: ListTi
     return
   }
   if (node.type === "loop") {
-    walkLoop(walk, node, next, tint)
+    walkLoop(walk, node, next, tint, last)
     return
   }
   if (next !== undefined) push(walk, node.id, FLOW_THEN_HANDLE, next, last ? tint.tail : tint.inner)
@@ -123,15 +123,15 @@ function walkParallel(walk: Walk, node: ParallelNode, join: string | undefined, 
   })
 }
 
-function walkLoop(walk: Walk, node: LoopNode, next: string | undefined, outer: ListTint): void {
-  // A body never joins anything outside the loop; an enclosing `if` side's tint wins over the loop's indigo.
-  const bodyTint: FlowEdgeTint = isSideTint(outer.inner) ? outer.inner : "loop"
+function walkLoop(walk: Walk, node: LoopNode, next: string | undefined, outer: ListTint, last: boolean): void {
+  // A body is a new set of nodes: its lines are the loop's indigo, whatever side the loop sits on.
   if (node.steps.length > 0) {
-    push(walk, node.id, FLOW_EACH_HANDLE, node.steps[0]!.id, bodyTint)
-    walkList(walk, node.steps, undefined, { inner: bodyTint, tail: bodyTint })
+    push(walk, node.id, FLOW_EACH_HANDLE, node.steps[0]!.id, "loop")
+    walkList(walk, node.steps, undefined, { inner: "loop", tail: "loop" })
   }
-  // The loop's own `then` is a grey line to whatever follows the loop.
-  if (next !== undefined) push(walk, node.id, FLOW_THEN_HANDLE, next, "sequence")
+  // The loop's own `then` belongs to the list the loop sits in, like a step's: an `if` side's colour all the way
+  // into the join, the loop's indigo inside another loop body, grey on the main flow.
+  if (next !== undefined) push(walk, node.id, FLOW_THEN_HANDLE, next, last ? outer.tail : outer.inner)
 }
 
 /**

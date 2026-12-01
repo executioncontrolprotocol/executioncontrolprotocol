@@ -53,7 +53,10 @@ Every node body has four parts, top to bottom (see the anatomy mockup):
 Colours: flow handles light grey; `then` / `else` handles on an `if` green / red, `each` indigo. Data inputs cyan,
 outputs yellow. Loop nodes have an indigo border, other control nodes a slate border. Flow lines are thick (3 px) and
 grey; a flow line on an `if` side is tinted with that side's colour (green / red) up to and including the line into
-the join, and a loop body's lines are indigo. Branches are thin (1.6 px) cyan.
+the join, even when that line leaves a nested node (a loop's `then`, a parallel path's last node). A nested structure
+on a side starts a new set of nodes in its own colours: a loop body's lines are always indigo, `parallel` path lines
+grey, a nested `if`'s sides its own green / red. A loop's own `then` takes the colour of the list the loop sits in.
+Branches are thin (1.6 px) cyan.
 
 ## Flow
 
@@ -170,7 +173,12 @@ path, or a loop's `item` / `index` from outside the body.
   muted red): `Inputs` or `Outputs` as the target (their lines always follow the first / last step), the node
   itself, a cycle, drawing from a detached node, emptying the main flow, and anything that breaks the join rules.
 - **Delete a flow line** (select it and press Delete, or Detach in its panel): the target node and the chain after it
-  become detached entries, one per node. Deleting a line into a join detaches the join node and what follows it.
+  become detached entries, one per node. Deleting a line into a join detaches the join node and what follows it. Nodes
+  that move to `detached` keep their on-screen position (browser-only overrides); undo and redo restore both manifest and
+  overrides in one step. Reconnecting flow into a node clears its override so layout applies again.
+- **Drop a flow port on empty canvas** (not read-only): same capability menu as a data-port drop. The new node is inserted
+  in the slot that handle feeds (`then` after the source, `each` / `path N` / `if` sides at index 0, Inputs `then` at
+  the start of `steps`) and appears at the drop point. Dragging from `do` onto empty canvas does nothing.
 - **Auto-flow from data:** connecting a branch into a node whose `do` has no line also places it right after the
   branch's source (Inputs: first node; a loop's `item` / `index`: start of the body via `each`). One edit, one undo.
 - **Draw a branch:** as today (types must fit, reader after writer). Merge ports: dropping a second branch on an

@@ -32,6 +32,7 @@ import {
   flowEdges,
   isValidFlowConnection,
   placementForFlowEdge,
+  placementForFlowOrigin,
   ifSidesByNodeId,
   isDataHandle,
   isFlowEdgeUntaken,
@@ -586,6 +587,16 @@ function GraphCanvasBody({
               targetHandle: state.toHandle?.id ?? FLOW_DO_HANDLE,
             }) ?? FLOW_EDIT_HANDLE
           void applyEdit(() => ({ ok: false, reason }))
+          return
+        }
+        if (state.toNode == null && onOpenCapabilityMenu) {
+          const placement = placementForFlowOrigin(manifest, fromNode.id, fromHandle.id ?? "")
+          if (!placement) return
+          const clientX = "clientX" in event ? event.clientX : event.changedTouches[0]?.clientX ?? 0
+          const clientY = "clientY" in event ? event.clientY : event.changedTouches[0]?.clientY ?? 0
+          const project = screenToFlowRef.current
+          const flowPosition = project ? project({ x: clientX, y: clientY }) : undefined
+          onOpenCapabilityMenu(clientX, clientY, placement, undefined, undefined, flowPosition)
         }
         return
       }
