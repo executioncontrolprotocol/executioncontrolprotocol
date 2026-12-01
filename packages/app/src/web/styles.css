@@ -531,3 +531,46 @@
     height: 100%;
   }
 }
+
+/* Left edge of the right-hand panel: drag (or arrow keys) to resize it. */
+.panel-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 10;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panel-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.panel-resize-handle:hover::after,
+.panel-resize-handle:focus-visible::after,
+.panel-resize-handle:active::after {
+  background: var(--color-primary, #8ab4f8);
+}
+.panel-resize-handle:focus-visible {
+  outline: none;
+}
+
+/* Canvas controls use lucide line icons: React Flow fills control icons by default, which blots them. */
+.react-flow__controls-button svg {
+  fill: none;
+  stroke: currentColor;
+  width: 16px;
+  height: 16px;
+  max-width: 16px;
+  max-height: 16px;
+}
+.react-flow__controls-button:disabled svg {
+  opacity: 0.35;
+}

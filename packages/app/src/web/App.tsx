@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Home, ShieldAlert } from "lucide-react"
+import { ShieldAlert } from "lucide-react"
 import {
   AppHostClient,
   fragmentWithoutToken,
@@ -18,25 +18,6 @@ function readLaunch(): AppLaunchParams {
     window.history.replaceState(null, "", url)
   }
   return params
-}
-
-function Header({ onHome }: { onHome?: () => void }) {
-  return (
-    <header className="flex h-14 shrink-0 items-center gap-4 border-b border-outline-variant bg-surface-container-low px-gutter">
-      <h1 className="font-display text-headline font-semibold tracking-tight text-on-surface">ECP</h1>
-      {onHome ? (
-        <button
-          type="button"
-          data-testid="nav-home"
-          onClick={onHome}
-          className="inline-flex items-center gap-1.5 rounded px-2 py-1 font-mono text-label text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
-        >
-          <Home className="h-3.5 w-3.5" aria-hidden="true" />
-          Home
-        </button>
-      ) : null}
-    </header>
-  )
 }
 
 function Unauthorized() {
@@ -104,7 +85,6 @@ export function App() {
     })
   }, [])
 
-  const goHome = useCallback(() => navigate({}), [navigate])
   const { open, id } = launch
   const source = useMemo(() => sourceOf(open, id), [open, id])
   const sourceKey = source ? (source.kind === "path" ? `path:${source.path}` : `id:${source.id}`) : ""
@@ -112,7 +92,6 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header onHome={authorized && source ? goHome : undefined} />
       {!authorized || !client ? (
         <Unauthorized />
       ) : source ? (
