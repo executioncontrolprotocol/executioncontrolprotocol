@@ -21,7 +21,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
 | Examples | 16 |
-| Other | 41 |
+| Other | 43 |
 
 ## All files
 
@@ -132,7 +132,9 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/app-connections.md` | Other | current |
 | `.changeset/app-containers.md` | Other | current |
 | `.changeset/app-drag-connect.md` | Other | current |
+| `.changeset/app-flow-detach-drop.md` | Other | current |
 | `.changeset/app-host-api-only.md` | Other | current |
+| `.changeset/app-layout-polish.md` | Other | current |
 | `.changeset/app-no-flow-ports.md` | Other | current |
 | `.changeset/app-node-drag.md` | Other | current |
 | `.changeset/app-route-pill-levels.md` | Other | current |

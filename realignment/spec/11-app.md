@@ -76,8 +76,11 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   `flow-each` to its first body node and its own `then` to what follows it. Tints: grey sequence and parallel,
   green `then`, red `else`, indigo loop body (a side tint wins over indigo). **Flow editing** splices the manifest
   tree in `packages/app/src/graph/flow-edit.ts`: draw between flow ports moves the target chain; delete detaches the
-  suffix as separate `detached` roots; invalid drops are refused during the drag (`isValidConnection`) and leave the
-  manifest unchanged.
+  suffix as separate `detached` roots (newly detached nodes keep their canvas positions via browser-only overrides,
+  restored with undo); reconnecting flow clears overrides for the reattached subtree; invalid drops are refused during the
+  drag (`isValidConnection`) and leave the manifest unchanged. Dragging a flow out handle to empty canvas (not
+  read-only) opens the same capability menu as a data-port drop, inserting into the slot the handle would feed
+  (`placementForFlowOrigin`).
 - **Connectivity (graph).** C1: every `$ref` / `$state` in step or control `input` (including nested
   paths, merge-port lists, and `$script.params`) is drawn as a **data branch** from its producer
   (execution inputs, step `as`, loop `item` / `index`). Branches after a loop carry arrays; the graph shows that on the reading
@@ -129,6 +132,10 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   wires the first compatible port. If none is compatible, the step is still inserted, unwired.
 - Nodes can be dragged. Layout runs on open; dragged positions override it and are kept in the
   browser only, not in the manifest. An **Auto layout** control clears them.
+- Canvas controls, top to bottom: zoom in, zoom out, fit view, undo, redo, auto layout (one set of line icons).
+- No top header. The right-hand panel (Graph, Validation, Run, Runs, JSON) is resized by dragging its left edge or
+  with the arrow keys on it (minimum 320 px, always leaving 360 px of canvas); the width is kept in the browser and a
+  double-click resets it to 420 px.
 - Autosave: no Save button. Edits apply to the latest **local** manifest; each change is
   `commit { …, ifVersion, draft: true }` immediately, except text fields, which flush at 500 ms
   after the last keystroke, on blur, and on unmount. A stale `ifVersion` (`ECP_VERSION_CONFLICT`)

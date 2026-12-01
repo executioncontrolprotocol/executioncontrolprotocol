@@ -11,7 +11,9 @@ The encoder is pure: it takes a v2 execution manifest and optional capability sc
 
 - **`ecp-flow`** (`flow-edges.ts`, `flowEdges(manifest)`): derived from the manifest tree, never stored. Id
   `flow:<sourceId>:<sourceHandle>:<targetId>`. Stroke 3 px, opacity 0.85. Tints: sequence and parallel paths
-  `#9aa4b0`, `then` side `#3fb950`, `else` side `#f85149`, loop body and the `each` line `#a371f7`.
+  `#9aa4b0`, `then` side `#3fb950`, `else` side `#f85149`, loop body and the `each` line `#a371f7`. A side's colour
+  runs up to and including the line into its join, even from a nested node; a nested loop, `parallel` or `if` on a
+  side draws its own lines in its own colours; a loop's `then` takes the colour of the list the loop sits in.
 - **`ecp-data`** (`extract-data-edges.ts`): a branch from one data output to one data input; a `$ref` / `$state`
   binding only. 1.6 px cyan, port to port, never implies order.
 
@@ -82,8 +84,11 @@ The model is nodes, flow and branches; see `realignment/graph-model.md`.
 - A **branch** is one output port to one input port, stored as a `$ref` in the target node's `input`. Delete on a
   selected branch (key, menu or edge panel button) removes the `$ref`.
 - Flow lines (`ecp-flow`) are selectable with a wider hit target; draw between flow ports (`connectFlow`) or detach
-  (`deleteFlow` / edge panel **Detach**). Invalid flow drops are refused during the drag (`isValidConnection`); the
-  connection line is muted red. Selected flow lines render at 4 px stroke, same colour.
+  (`deleteFlow` / edge panel **Detach**). Detached nodes keep their canvas position via local overrides (with manifest
+  undo); reconnecting flow clears the override for that subtree. Invalid flow drops are refused during the drag
+  (`isValidConnection`); the connection line is muted red. Selected flow lines render at 4 px stroke, same colour.
+- Dragging a flow **out** handle to empty canvas opens the capability menu (`placementForFlowOrigin`); data-port drops use
+  `placementForConnectionOrigin`. New steps from either drop can be pinned at the cursor with the same override store.
 - Delete on a **control node** removes it and splices its nodes into the parent (`then` before `else`, paths in
   order, loop body); **Delete with its nodes** removes them too.
 - Wrap in **`if`**, **`parallel`** (two or more siblings, one per path), or **`loop`** (default Kind `for` with

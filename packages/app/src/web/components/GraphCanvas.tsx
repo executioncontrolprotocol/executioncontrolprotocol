@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react"
-import { LayoutGrid, Redo2, Undo2 } from "lucide-react"
+import { Maximize, Minus, Plus, Redo2, Undo2, Workflow } from "lucide-react"
 import {
   applyNodeChanges,
   Background,
@@ -32,6 +32,7 @@ import {
   flowEdges,
   isValidFlowConnection,
   placementForFlowEdge,
+  placementForFlowOrigin,
   ifSidesByNodeId,
   isDataHandle,
   isFlowEdgeUntaken,
@@ -402,20 +403,55 @@ export function GraphCanvas(props: GraphCanvasProps) {
   )
 }
 
-function AutoLayoutControl({ onAutoLayout }: { onAutoLayout: () => void }) {
-  const { fitView } = useReactFlow()
+/** Canvas controls: zoom, fit, undo / redo and auto layout, all lucide line icons in one style. */
+function CanvasControls({
+  onUndo,
+  onRedo,
+  undoDisabled,
+  redoDisabled,
+  onAutoLayout,
+}: {
+  onUndo: () => void
+  onRedo: () => void
+  undoDisabled: boolean
+  redoDisabled: boolean
+  onAutoLayout: () => void
+}) {
+  const { zoomIn, zoomOut, fitView } = useReactFlow()
   return (
-    <ControlButton
-      onClick={() => {
-        onAutoLayout()
-        void fitView(FIT_VIEW_OPTIONS)
-      }}
-      title="Auto layout"
-      data-testid="canvas-auto-layout"
-      aria-label="Auto layout"
-    >
-      <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-    </ControlButton>
+    <Controls showZoom={false} showFitView={false} showInteractive={false}>
+      <ControlButton onClick={() => void zoomIn({ duration: 150 })} title="Zoom in" aria-label="Zoom in" data-testid="canvas-zoom-in">
+        <Plus aria-hidden="true" />
+      </ControlButton>
+      <ControlButton onClick={() => void zoomOut({ duration: 150 })} title="Zoom out" aria-label="Zoom out" data-testid="canvas-zoom-out">
+        <Minus aria-hidden="true" />
+      </ControlButton>
+      <ControlButton
+        onClick={() => void fitView(FIT_VIEW_OPTIONS)}
+        title="Fit view"
+        aria-label="Fit view"
+        data-testid="canvas-fit-view"
+      >
+        <Maximize aria-hidden="true" />
+      </ControlButton>
+      <ControlButton onClick={onUndo} disabled={undoDisabled} title="Undo" aria-label="Undo" data-testid="canvas-undo">
+        <Undo2 aria-hidden="true" />
+      </ControlButton>
+      <ControlButton onClick={onRedo} disabled={redoDisabled} title="Redo" aria-label="Redo" data-testid="canvas-redo">
+        <Redo2 aria-hidden="true" />
+      </ControlButton>
+      <ControlButton
+        onClick={() => {
+          onAutoLayout()
+          void fitView(FIT_VIEW_OPTIONS)
+        }}
+        title="Auto layout"
+        aria-label="Auto layout"
+        data-testid="canvas-auto-layout"
+      >
+        <Workflow aria-hidden="true" />
+      </ControlButton>
+    </Controls>
   )
 }
 
@@ -551,6 +587,16 @@ function GraphCanvasBody({
               targetHandle: state.toHandle?.id ?? FLOW_DO_HANDLE,
             }) ?? FLOW_EDIT_HANDLE
           void applyEdit(() => ({ ok: false, reason }))
+          return
+        }
+        if (state.toNode == null && onOpenCapabilityMenu) {
+          const placement = placementForFlowOrigin(manifest, fromNode.id, fromHandle.id ?? "")
+          if (!placement) return
+          const clientX = "clientX" in event ? event.clientX : event.changedTouches[0]?.clientX ?? 0
+          const clientY = "clientY" in event ? event.clientY : event.changedTouches[0]?.clientY ?? 0
+          const project = screenToFlowRef.current
+          const flowPosition = project ? project({ x: clientX, y: clientY }) : undefined
+          onOpenCapabilityMenu(clientX, clientY, placement, undefined, undefined, flowPosition)
         }
         return
       }
@@ -704,27 +750,13 @@ function GraphCanvasBody({
       colorMode="dark"
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--color-surface-container-highest)" />
-      <Controls showInteractive={false}>
-        <ControlButton
-          onClick={onUndo}
-          disabled={undoDisabled}
-          title="Undo"
-          data-testid="canvas-undo"
-          aria-label="Undo"
-        >
-          <Undo2 className="h-4 w-4" aria-hidden="true" />
-        </ControlButton>
-        <ControlButton
-          onClick={onRedo}
-          disabled={redoDisabled}
-          title="Redo"
-          data-testid="canvas-redo"
-          aria-label="Redo"
-        >
-          <Redo2 className="h-4 w-4" aria-hidden="true" />
-        </ControlButton>
-        <AutoLayoutControl onAutoLayout={onAutoLayout} />
-      </Controls>
+      <CanvasControls
+        onUndo={onUndo}
+        onRedo={onRedo}
+        undoDisabled={undoDisabled}
+        redoDisabled={redoDisabled}
+        onAutoLayout={onAutoLayout}
+      />
       <FocusNode focus={focus} />
       <FitGraphOnLayout layoutKey={layoutKey} suppressNextFitRef={suppressNextFitRef} />
       <CaptureFlowProjection />

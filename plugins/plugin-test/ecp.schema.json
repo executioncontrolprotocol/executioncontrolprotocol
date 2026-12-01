@@ -402,6 +402,6 @@
       "type": "object"
     }
   },
-  "$id": "ecp://plugins/@executioncontrolprotocol/test/0.61.0/schema.json",
+  "$id": "ecp://plugins/@executioncontrolprotocol/test/0.62.0/schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

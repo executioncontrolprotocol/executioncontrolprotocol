@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Braces, CheckCircle2, History, Network, Play, ShieldAlert, TriangleAlert } from "lucide-react"
-import type { RunDetail } from "@executioncontrolprotocol/protocol"
+import type { ExecutionManifest, RunDetail } from "@executioncontrolprotocol/protocol"
 import { nodeErrorIssues, type AppHostClient } from "../../client/index.js"
 import {
   addCapabilityStep,
@@ -15,6 +15,9 @@ import {
   type ReactFlowDocument,
   deleteSelection,
   isStructureHeaderSelection,
+  nodeIdsLeavingDetached,
+  nodeIdsNewlyDetached,
+  positionOverridesAfterStructuralEdit,
   type DeleteSelection,
   type RunGraphState,
 } from "../../graph/index.js"
@@ -33,6 +36,7 @@ import { RunsView } from "./RunsView.js"
 import { RunView } from "./RunView.js"
 import { ValidationView } from "./ValidationView.js"
 import { CapabilityMenu, type CapabilityMenuRequest } from "./CapabilityMenu.js"
+import { usePanelWidth } from "../hooks/usePanelWidth.js"
 import { usePositionOverrides } from "../hooks/usePositionOverrides.js"
 import type { CapabilityMenuEntry } from "../lib/group-capabilities.js"
 
@@ -159,6 +163,22 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
   const startRun = live.start
   const applyManifestEdit = editor.applyEdit
   const structureEditError = editor.structureError
+  const panel = usePanelWidth()
+
+  // A node that becomes detached (any edit, undo, redo or a change on disk) stays where it was drawn; a node that
+  // rejoins the flow drops its pin and lays out with the flow again. Layout effect: pinned before the browser paints.
+  const previousGraph = useRef<{ manifest?: ExecutionManifest; document?: ReactFlowDocument }>({})
+  useLayoutEffect(() => {
+    const previous = previousGraph.current
+    previousGraph.current = { manifest: workingManifest, document: encoded.document }
+    if (!previous.manifest || !previous.document || !workingManifest || previous.manifest === workingManifest) return
+    const newly = nodeIdsNewlyDetached(previous.manifest, workingManifest)
+    const leaving = nodeIdsLeavingDetached(previous.manifest, workingManifest)
+    if (newly.size === 0 && leaving.size === 0) return
+    const before = previous.manifest
+    const canvas = previous.document
+    commitOverrides((current) => positionOverridesAfterStructuralEdit(before, workingManifest, canvas, current))
+  }, [commitOverrides, encoded.document, workingManifest])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -489,7 +509,22 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
           )}
         </section>
 
-        <aside className="flex w-[420px] shrink-0 flex-col border-l border-outline-variant bg-surface-container-low">
+        <aside
+          data-testid="side-panel"
+          className="relative flex shrink-0 flex-col border-l border-outline-variant bg-surface-container-low"
+          style={{ width: panel.width }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize panel"
+            aria-valuenow={panel.width}
+            tabIndex={0}
+            title="Drag to resize. Double-click to reset."
+            data-testid="side-panel-resize"
+            className="panel-resize-handle"
+            {...panel.handleProps}
+          />
           <nav role="tablist" className="flex shrink-0 border-b border-outline-variant">
             {TABS.map(({ id, label, icon: Icon }) => (
               <button
@@ -499,12 +534,18 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
                 data-testid={`tab-${id}`}
                 aria-selected={tab === id}
                 onClick={() => setTab(id)}
-                className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 font-mono text-label ${
-                  tab === id
-                    ? "border-primary text-on-surface"
-                    : "border-transparent text-on-surface-variant hover:text-on-surface"
+                className={`relative flex flex-1 items-center justify-center gap-1.5 border-b-2 border-transparent px-2 py-2.5 font-mono text-label ${
+                  tab === id ? "text-on-surface" : "text-on-surface-variant hover:text-on-surface"
                 }`}
               >
+                {tab === id ? (
+                  // Inset from the tab's edges so it never runs into the panel's resize edge.
+                  <span
+                    data-testid="tab-underline"
+                    className="pointer-events-none absolute -bottom-0.5 left-3 right-3 h-0.5 rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                ) : null}
                 <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                 {label}
                 {id === "validation" && valid === false ? (
