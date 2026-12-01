@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/core",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "Bundled core capabilities: transform steps executed in the host sandbox.",
   "type": "module",
   "engines": {

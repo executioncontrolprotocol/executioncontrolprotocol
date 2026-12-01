@@ -17,19 +17,19 @@
     }
   ],
   "entry": "./dist/index.js",
-  "hash": "f76e2b29d21b2b41b5857b9c8934518389a8649d87b97fabb836e84d473de4ec",
+  "hash": "3e85ba427f8292fdfc1663645facaac58ec57aab2b093a582f405c8f83695f6b",
   "plugin": {
     "description": "Text generation with Claude through the Anthropic Messages API. The config object holds the API key (as a secret reference), the model and an optional base URL for proxies.",
     "id": "@executioncontrolprotocol/anthropic",
     "package": "@executioncontrolprotocol/anthropic",
     "summary": "Claude models from Anthropic.",
-    "version": "0.61.0"
+    "version": "0.62.0"
   },
   "pluginSchema": {
-    "hash": "6e0c22862bb8d9e5e7e360438b23adc45db4dd24504108a92a643d71da39081d",
+    "hash": "c5adf561394ff91ce71583ecfc823e40dc94a7798e3c663b72129afcf1f8180a",
     "path": "./ecp.schema.json"
   },
   "schema": "@executioncontrolprotocol.plugin-manifest",
-  "sdkVersion": "0.61.0",
+  "sdkVersion": "0.62.0",
   "version": "2.0"
 }

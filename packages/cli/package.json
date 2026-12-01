@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/cli",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "ECP command-line interface.",
   "type": "module",
   "engines": {

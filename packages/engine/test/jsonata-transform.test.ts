@@ -9,7 +9,7 @@ const jsonataCapability: CapabilityEntry = {
   id: "@executioncontrolprotocol/jsonata.transform",
   plugin: "@executioncontrolprotocol/jsonata",
   package: "@executioncontrolprotocol/jsonata",
-  pluginVersion: "0.61.0",
+  pluginVersion: "0.62.0",
   summary: "JSONata transform",
   description: "",
   useCases: [],

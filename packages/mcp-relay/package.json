@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/mcp-relay",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "MCP stdio relay for the three ECP host operations.",
   "type": "module",
   "engines": {

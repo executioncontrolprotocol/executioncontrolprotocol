@@ -99,19 +99,19 @@
     }
   ],
   "entry": "./dist/index.js",
-  "hash": "f0c4aea1834e378652dca966a20f0c2507fc0f1beb9baa5f41afdd7092df1d35",
+  "hash": "88a60d3fc1c20f6f247edb906d085d6b7b085fa7a0ed25cf7a04dd09595eec8b",
   "plugin": {
     "description": "Echo, fail, delay, stage, config-echo, file-roundtrip, call and bounded for every executor and handler-context feature.",
     "id": "@executioncontrolprotocol/test",
     "package": "@executioncontrolprotocol/test",
     "summary": "Fixture capabilities for engine and host tests.",
-    "version": "0.61.0"
+    "version": "0.62.0"
   },
   "pluginSchema": {
-    "hash": "6d948e4eb4c7b9c01281cabd40e6a4fa8ba8085aaab0d3cb5ef052e07115cf4a",
+    "hash": "cf891acc1cd91dbd6e647db56158472981c8c6d0f3e73b3f4e4dfd4e44ec67d7",
     "path": "./ecp.schema.json"
   },
   "schema": "@executioncontrolprotocol.plugin-manifest",
-  "sdkVersion": "0.61.0",
+  "sdkVersion": "0.62.0",
   "version": "2.0"
 }
