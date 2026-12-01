@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/local",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "Local PluginAdapter, storage and secrets for the Node host.",
   "type": "module",
   "engines": {

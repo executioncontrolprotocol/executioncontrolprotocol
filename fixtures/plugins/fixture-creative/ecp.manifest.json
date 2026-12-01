@@ -32,7 +32,7 @@
     "id": "@executioncontrolprotocol/fixture-creative",
     "package": "@executioncontrolprotocol/fixture-creative",
     "summary": "Stand-in shapes for Anthropic and Firefly steps in fixtures.",
-    "version": "0.61.0"
+    "version": "0.62.0"
   },
   "pluginSchema": {
     "hash": "da3e367a030306ddc15a965e4d788419f196c35270d3f315580bf523f7f314b9",

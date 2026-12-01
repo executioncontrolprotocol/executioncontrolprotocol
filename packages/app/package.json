@@ -1,6 +1,6 @@
 {
   "name": "@executioncontrolprotocol/app",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "ECP App: execution graph, run view and history, served by the host at /app/.",
   "type": "module",
   "engines": {
