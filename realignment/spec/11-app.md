@@ -167,8 +167,8 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   status mapping; input form generation from `accepts`.
 - Playwright (against a real host started in a temp `ECP_HOME` with `plugin-test` linked):
   open by path and from the `dir` list; validation issues render and select nodes; an external file
-  change updates the App within 1 s; editing a script commits `scripts` and re-validates; a file
-  that fails to parse keeps the last good graph and `ECP_EXECUTION_LOAD`, then recovers; run
+  change updates the App within 1 s; editing a script commits `scripts` and re-validates (by path,
+  and by id into the stored execution's folder); a file that fails to parse keeps the last good graph and `ECP_EXECUTION_LOAD`, then recovers; run
   statuses and result; runs list replays; unauthorised access. Menus (pane, edge, node, control node); every pattern example draws exactly its derived flow lines
   and data branches; the if / else pattern with its join (screenshot); connect including a
   refused incompatible drop and a branch to an `if` input; Delete of a branch or control node; wrap a
