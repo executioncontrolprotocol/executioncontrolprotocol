@@ -97,9 +97,10 @@ describe("document-state", () => {
     expect(isExecutionUpdateRefusal(executionUpdateInput({ kind: "id", id: "x" }, manifest, undefined))).toBe(true)
   })
 
-  it("executionUpdateInput for id refuses scripts", () => {
+  it("executionUpdateInput for id sends scripts", () => {
     const input = executionUpdateInput({ kind: "id", id: "x" }, manifest, 2, { "a.js": "x" })
-    expect(isExecutionUpdateRefusal(input)).toBe(true)
+    expect(isExecutionUpdateRefusal(input)).toBe(false)
+    expect(input).toMatchObject({ id: "x", scripts: { "a.js": "x" } })
   })
 
   it("executionUpdateInput for id sends id and numeric ifVersion", () => {
@@ -175,12 +176,17 @@ describe("document-state", () => {
     })
   })
 
-  it("scripts on id refuse", () => {
-    expect(
-      executionUpdateInput({ kind: "id", id: "x" }, manifest, 1, { "a.js": "x" }),
-    ).toEqual({
-      error: "Script files cannot be saved for stored execution ids.",
+  it("scripts on id go to the stored execution's folder", () => {
+    expect(executionUpdateInput({ kind: "id", id: "x" }, manifest, 1, { "a.js": "x" })).toEqual({
+      type: "execution",
+      action: "update",
+      id: "x",
+      object: manifest,
+      ifVersion: 1,
+      draft: true,
+      scripts: { "a.js": "x" },
     })
+    expect(executionUpdateInput({ kind: "id", id: "x" }, manifest, 1, {})).not.toHaveProperty("scripts")
   })
 
   it("non-object manifest can keep conflict note when requested", () => {

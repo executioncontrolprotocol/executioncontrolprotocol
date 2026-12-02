@@ -429,7 +429,7 @@ function TransformCodePanel({
             source={source}
             manifestKey={pathScript}
             reloadKey={reloadKey}
-            editable={source.kind === "path" && editable}
+            editable={editable}
             text={pathText}
             onTextChange={(next) => {
               setPathText(next)

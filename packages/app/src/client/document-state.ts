@@ -150,7 +150,9 @@ export function applyCommitSuccess(
 }
 
 /**
- * Build a draft execution update, or a refusal reason before calling the host.
+ * Build a draft execution update, or a refusal reason before calling the host. Script files go to
+ * the execution folder the host resolves from the address: beside the file for a path, the stored
+ * execution's folder for an id.
  * @category App
  */
 export function executionUpdateInput(
@@ -160,19 +162,9 @@ export function executionUpdateInput(
   scripts?: Record<string, string>,
 ): CommitInput | { error: string } {
   if (version === undefined) return { error: "Stored version is not loaded." }
+  const withScripts = scripts && Object.keys(scripts).length > 0 ? { scripts } : {}
   if (source.kind === "path") {
     if (typeof version !== "string") return { error: "Path version is not loaded." }
-    if (scripts && Object.keys(scripts).length > 0) {
-      return {
-        type: "execution",
-        action: "update",
-        path: source.path,
-        object: manifest,
-        ifVersion: version,
-        draft: true,
-        scripts,
-      }
-    }
     return {
       type: "execution",
       action: "update",
@@ -180,12 +172,10 @@ export function executionUpdateInput(
       object: manifest,
       ifVersion: version,
       draft: true,
+      ...withScripts,
     }
   }
   if (typeof version !== "number") return { error: "Stored version is not loaded." }
-  if (scripts && Object.keys(scripts).length > 0) {
-    return { error: "Script files cannot be saved for stored execution ids." }
-  }
   return {
     type: "execution",
     action: "update",
@@ -193,6 +183,7 @@ export function executionUpdateInput(
     object: manifest,
     ifVersion: version,
     draft: true,
+    ...withScripts,
   }
 }
 

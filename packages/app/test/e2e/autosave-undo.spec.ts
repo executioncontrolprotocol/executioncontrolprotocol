@@ -132,4 +132,44 @@ test.describe("Autosave and undo", () => {
     await editor.pressSequentially(tail)
     await expect.poll(() => readFileSync(scriptFile, "utf8").includes("ok: true"), { timeout: 20_000 }).toBe(true)
   })
+
+  test("stored execution script edits save into its folder", async ({ page }) => {
+    const put = await harness.host.operations.commit({
+      type: "execution",
+      action: "create",
+      object: {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        execution: {
+          id: "stored-script",
+          label: "Stored script",
+          accepts: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
+        },
+        steps: [
+          {
+            id: "map",
+            uses: "@executioncontrolprotocol/core.transform",
+            accepts: { type: "object", properties: { value: { type: "string" } } },
+            returns: { type: "object", properties: {} },
+            script: { path: "scripts/step.js", lang: "js" },
+            input: { value: { $ref: "state.message" } },
+            as: "map",
+          },
+        ],
+      },
+      scripts: { "scripts/step.js": "return input.value\n" },
+    })
+    expect(put.ok, JSON.stringify(put)).toBe(true)
+    const scriptFile = path.join(harness.home, "store", "executions", "stored-script", "scripts", "step.js")
+
+    await page.goto(appUrl(harness.baseUrl, harness.token, { id: "stored-script", dir: harness.workDir }))
+    await expect(page.getByTestId("workspace")).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId("ecp-step-map").click()
+    const editor = page.getByTestId("node-script-editor")
+    await expect(editor).toBeVisible({ timeout: 15_000 })
+    await expect(editor).toHaveValue("return input.value\n")
+    await editor.fill("return { value: input.value, stored: true }\n")
+    await editor.blur()
+    await expect.poll(() => readFileSync(scriptFile, "utf8").includes("stored: true"), { timeout: 20_000 }).toBe(true)
+  })
 })
