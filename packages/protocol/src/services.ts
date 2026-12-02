@@ -181,8 +181,17 @@ export interface ExecutionFiles {
   remove(absolutePath: string, ifVersion: string): Promise<void>
   /** List `*.ecp.json` under `dir` with versions (depth 3, max 200). */
   list(dir: string): Promise<Array<{ path: string; version: string }>>
-  /** Read every referenced `$script.path` as relative path → text. */
-  readScripts(executionDir: string, manifest: ExecutionManifest): Promise<Record<string, string>>
+}
+
+/**
+ * Script files referenced by a manifest, read from its execution folder.
+ * @category Services
+ */
+export interface ExecutionScripts {
+  /** Manifest path → text for every script that could be read. */
+  scripts: Record<string, string>
+  /** Manifest path → reason for every script that could not be read. */
+  errors: Record<string, string>
 }
 
 /**
@@ -194,14 +203,22 @@ export interface StorageProvider extends Lifecycle {
   getExecution(id: string): Promise<StoredExecution | undefined>
   /** List executions, most recently updated first. */
   listExecutions(): Promise<StoredExecutionSummary[]>
-  /** Create or replace an execution. */
+  /**
+   * Create or replace an execution. `scripts` (relative path → text) are written into the stored
+   * execution's folder; hosts without one reject them with `ECP_REQUEST_INVALID`.
+   */
   putExecution(
     id: string,
     manifest: ExecutionManifest,
-    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[] },
+    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> },
   ): Promise<{ version: number }>
-  /** Delete an execution at a known version. */
+  /** Delete an execution at a known version, with its folder. */
   deleteExecution(id: string, ifVersion: number): Promise<void>
+  /**
+   * The folder that holds a stored execution's script files (its execution folder), or undefined
+   * when this host keeps no files for stored executions.
+   */
+  storedExecutionDir(id: string): string | undefined
   /** Load one config. */
   getConfig(id: string): Promise<ConfigObject | undefined>
   /** List configs, optionally for one plugin id or short name. */
@@ -212,8 +229,14 @@ export interface StorageProvider extends Lifecycle {
   deleteConfig(id: string, ifVersion: number): Promise<void>
   /** Read an execution file for `{ path }` executions. */
   readExecutionFile(absolutePath: string): Promise<string>
-  /** Read a `$script.path` file. */
-  readTextFile(absolutePath: string): Promise<string>
+  /**
+   * Read a script file that must live inside `executionDir`. Implementations re-check containment
+   * after following symlinks and reject an escape with `ECP_SCRIPT_INVALID`; a missing file is
+   * `ECP_NOT_FOUND`.
+   */
+  readScriptFile(executionDir: string, absolutePath: string): Promise<string>
+  /** Read every script file a manifest references from its execution folder. */
+  readScripts(executionDir: string, manifest: ExecutionManifest): Promise<ExecutionScripts>
   /** Run records, events and state. */
   readonly runs: RunStore
   /** Subscribe to store changes. The return value unsubscribes. */

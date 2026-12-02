@@ -217,7 +217,7 @@
         "text": {
           "$script": {
             "lang": "js",
-            "path": "../valid/banner.js"
+            "path": "banner.js"
           }
         }
       },

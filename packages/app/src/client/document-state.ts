@@ -226,7 +226,7 @@ export function scriptTextFromRetrieve(
   const item = response.data.item as ExecutionItem
   const scripts = item.scripts
   if (!scripts || typeof scripts[manifestKey] !== "string") {
-    return { ok: false, message: `Script file ${manifestKey} was not found.` }
+    return { ok: false, message: item.scriptErrors?.[manifestKey] ?? `Script file ${manifestKey} was not found.` }
   }
   return { ok: true, text: scripts[manifestKey]! }
 }

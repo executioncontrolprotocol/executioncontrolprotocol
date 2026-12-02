@@ -108,7 +108,8 @@ Recursive over the JSON value, depth-first, object keys in insertion order:
 - `$ref` (string or array of strings): string — read the path from state (missing → optional /
   `fallback` / `ECP_REF_UNRESOLVED`). Array — merge port: the one committed value wins; see above.
 - `$state`: becomes `{ "$state": "<path>" }` handle object passed through untouched.
-- `$script`: resolve `params`, read `source` or the file at `path`, syntax-check (02), produce
+- `$script`: resolve `params`, read `source` or the file at `path` (inside the execution folder,
+  02), syntax-check (02), produce
   `const params = <JSON.stringify(params)>;\n<script text>`. Errors: `ECP_SCRIPT_INVALID`.
 - Anything else: copied.
 
@@ -118,11 +119,12 @@ be a `$ref` that becomes a string at run time). The host's file service (`files.
 the step record as `mediaTypes`. Scratch copies for `path` activation on url refs are released
 when the step ends (success, failure, or cancel).
 plugin reads the ref: absolute paths are used as-is; relative paths join the **execution
-directory** (the directory of the `.ecp.json` when the run started by path, or
-`executions/<id>.ecp.json` when started by id—the same directory `$script.path` uses). An inline
-execution (no file) rejects a relative path at read time with `ECP_INPUT_INVALID` and a message
-that names the path and requires an absolute path. `..` is allowed to the same degree as for
-`$script`; this is not a sandbox.
+directory** (the directory of the `.ecp.json` when the run started by path, or the stored
+execution's folder `store/executions/<id>/` when started by id—the same folder script paths use).
+An inline execution (no file) rejects a relative path at read time with `ECP_INPUT_INVALID` and a
+message that names the path and requires an absolute path. File refs are data, not code: `..` and
+absolute paths are allowed and this is not a sandbox. Script paths are different: they must stay
+inside the execution folder (02, script folder rule).
 
 ## Expressions
 

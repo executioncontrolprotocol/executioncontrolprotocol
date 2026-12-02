@@ -127,9 +127,10 @@ interface HandlerContext<Config> {
   with the same locator fields; its input shape is unchanged.
 - **`file` path resolution** (in the host's `files.bytes` / `read`, not in plugins): an absolute
   path is used as-is. A relative path joins the execution directory (directory of the `.ecp.json`
-  for path-started runs, or `executions/<id>.ecp.json` for id-started runs). Inline executions (no
-  file) reject relative paths at read time with `ECP_INPUT_INVALID` (message names the path and
-  requires an absolute path). `..` is allowed like `$script.path`.
+  for path-started runs, or the stored execution's folder `store/executions/<id>/` for id-started
+  runs). Inline executions (no file) reject relative paths at read time with `ECP_INPUT_INVALID`
+  (message names the path and requires an absolute path). `..` is allowed for file refs (data);
+  script paths are held inside the folder (02).
   `CapabilityCall.executionDir` carries that directory from the executor to the adapter.
 - `ctx.call` counts as a nested step for events (`step.start` with `parentNodeId`) and is
   subject to the same timeout budget as the calling step.

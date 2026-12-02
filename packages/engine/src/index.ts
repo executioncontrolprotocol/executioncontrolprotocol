@@ -58,6 +58,8 @@ export {
 } from "./validate/markers.js"
 export { runExecution, startExecution } from "./execute/run.js"
 export type { ActiveRun, RunDependencies, RunOutcome, StateStore, StepSummary } from "./execute/run.js"
+export { readScriptPath, resolveScriptPath, scriptKeysOf } from "./execute/script-path.js"
+export type { ScriptPathResult, ScriptReader } from "./execute/script-path.js"
 export { captureStepOutput } from "./execute/capture-output.js"
 export type {
   CaptureOneDelegate,

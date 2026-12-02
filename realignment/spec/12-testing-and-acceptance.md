@@ -36,7 +36,8 @@ Minimum fixture set (Phase 0 writes them; later phases add more):
   id, empty `if.then`, `mode` without `as`, `$secret` in execution, `while` / stored `end` / `into`, old graph shapes),
   `ECP_CAPABILITY_UNKNOWN` (with suggestion), `ECP_PLUGINS_MISSING`, `ECP_INPUT_INVALID` (wrong
   type, missing required, unknown property, enum), `ECP_EXPR_INVALID` (syntax, two params,
-  async), `ECP_SCRIPT_INVALID` (syntax with line/col, missing file, both source and path,
+  async), `ECP_SCRIPT_INVALID` (syntax with line/col, missing file, both source and path, a path
+  that is absolute, has `..` or links outside the execution folder,
   `$script` at an object position), `ECP_CONFIG_UNKNOWN`, `ECP_REF_UNRESOLVED` (unknown key,
   later step, parallel sibling path), `ECP_REF_MAYBE_MISSING` (after `if` without `else`, after
   loop), `ECP_REF_PATH_INVALID` (with "did you mean"), `ECP_TYPE_MISMATCH`

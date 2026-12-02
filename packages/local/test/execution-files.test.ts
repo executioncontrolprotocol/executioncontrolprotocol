@@ -7,11 +7,11 @@ import {
   executionPathVersion,
   LocalExecutionFiles,
   manifestExecutionText,
-  resolveScriptKey,
   listExecutionFilePaths,
   SCRIPTS_MAP_MAX_BYTES,
 } from "../src/storage/execution-files.js"
 import { StorageError } from "../src/storage/errors.js"
+import { readExecutionScripts, scriptWriteTargets } from "../src/storage/scripts.js"
 
 const echo: ExecutionManifest = {
   schema: "@executioncontrolprotocol.execution",
@@ -39,7 +39,7 @@ describe("execution-files", () => {
     expect(one.version).toBe(two.version)
   })
 
-  it("readScripts returns transform script.path", async () => {
+  it("readExecutionScripts returns transform script.path", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "ecp-transform-script-"))
     const scriptPath = path.join(dir, "map.js")
     writeFileSync(scriptPath, "export default (v) => v\n")
@@ -57,7 +57,7 @@ describe("execution-files", () => {
     }
     const execPath = path.join(dir, "flow.ecp.json")
     writeFileSync(execPath, manifestExecutionText(manifest))
-    const scripts = await files.readScripts(dir, manifest)
+    const { scripts } = readExecutionScripts(dir, manifest, SCRIPTS_MAP_MAX_BYTES)
     expect(scripts["map.js"]).toContain("export default")
     const before = await files.stat(execPath)
     writeFileSync(scriptPath, "export default (v) => ({ ...v })\n")
@@ -130,7 +130,7 @@ describe("execution-files", () => {
     writeFileSync(execPath, manifestExecutionText(manifest))
     const listed = await files.list(dir)
     expect(listed.some((row) => row.path.endsWith("flow.ecp.json"))).toBe(true)
-    const scripts = await files.readScripts(dir, manifest)
+    const { scripts } = readExecutionScripts(dir, manifest, SCRIPTS_MAP_MAX_BYTES)
     expect(scripts["run.js"]).toContain("export const v")
     expect(listExecutionFilePaths(path.join(dir, "missing"))).toEqual([])
   })
@@ -148,15 +148,17 @@ describe("execution-files", () => {
         },
       ],
     }
-    await expect(files.readScripts(dir, manifest)).rejects.toMatchObject({ code: "ECP_REQUEST_INVALID" })
+    const read = readExecutionScripts(dir, manifest, SCRIPTS_MAP_MAX_BYTES)
+    expect(read.scripts).toEqual({})
+    expect(read.errors["../outside.js"]).toContain("leaves the execution folder")
   })
 
   it("rejects escaping script keys and missing files", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "ecp-escape-"))
-    expect(resolveScriptKey(dir, "../x.js")).toBe("escape")
-    expect(resolveScriptKey(dir, "")).toBe("escape")
-    expect(resolveScriptKey(dir, "ok.js")).toBe(path.join(dir, "ok.js"))
-    expect(resolveScriptKey(dir, path.join("/abs", "x.js"))).toBe("absolute")
+    expect(() => scriptWriteTargets(dir, { "../x.js": "" }, 10)).toThrow(/leaves the execution folder/)
+    expect(() => scriptWriteTargets(dir, { "": "" }, 10)).toThrow(/not a file path/)
+    expect(scriptWriteTargets(dir, { "ok.js": "x" }, 10)).toEqual([{ absolute: path.join(dir, "ok.js"), text: "x" }])
+    expect(() => scriptWriteTargets(dir, { [path.join("/abs", "x.js")]: "" }, 10)).toThrow(/must be relative/)
     const execPath = path.join(dir, "a.ecp.json")
     writeFileSync(execPath, manifestExecutionText(echo))
     await expect(
@@ -173,7 +175,7 @@ describe("execution-files", () => {
         },
       ],
     }
-    await expect(files.readScripts(dir, manifest)).rejects.toBeInstanceOf(StorageError)
+    expect(readExecutionScripts(dir, manifest, SCRIPTS_MAP_MAX_BYTES).errors["missing.js"]).toContain("was not found")
   })
 
   it("rejects oversize scripts map values and bad remove version", async () => {

@@ -103,6 +103,62 @@ describe("path watch", () => {
     stop()
   })
 
+  it("emits when a transform step or if condition script file changes", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "ecp-step-script-watch-"))
+    mkdirSync(path.join(dir, "scripts"), { recursive: true })
+    const transformPath = path.join(dir, "scripts", "map.js")
+    const conditionPath = path.join(dir, "scripts", "cond.js")
+    writeFileSync(transformPath, "return input\n")
+    writeFileSync(conditionPath, "return true\n")
+    const execPath = path.join(dir, "steps.ecp.json")
+    writeFileSync(
+      execPath,
+      `${JSON.stringify(
+        {
+          schema: "@executioncontrolprotocol.execution",
+          version: "2.0",
+          steps: [
+            {
+              id: "map",
+              uses: "@executioncontrolprotocol/core.transform",
+              script: { lang: "js", path: "scripts/map.js" },
+              input: { value: 1 },
+              as: "map",
+            },
+            {
+              id: "check",
+              type: "if",
+              script: { lang: "js", path: "scripts/cond.js" },
+              then: [{ id: "echo", uses: "@executioncontrolprotocol/test.echo", input: { value: "x" }, as: "out" }],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    )
+
+    const events: string[] = []
+    let ready = false
+    onPathWatchReadyForTests(() => {
+      ready = true
+    })
+    const stop = watchExecutionPath(execPath, (event) => {
+      events.push(event.path)
+    })
+    await expect.poll(() => ready, { timeout: 3_000 }).toBe(true)
+
+    writeFileSync(transformPath, "return input + 1\n")
+    await expect
+      .poll(() => events.some((p) => p === path.resolve(transformPath)), { timeout: 3_000 })
+      .toBe(true)
+    writeFileSync(conditionPath, "return false\n")
+    await expect
+      .poll(() => events.some((p) => p === path.resolve(conditionPath)), { timeout: 3_000 })
+      .toBe(true)
+    stop()
+  })
+
   it("rejects non-execution paths on /v1/watch", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "ecp-watch-bad-"))
     mkdirSync(home, { recursive: true })

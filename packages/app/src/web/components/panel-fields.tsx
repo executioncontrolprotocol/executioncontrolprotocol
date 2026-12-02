@@ -438,6 +438,7 @@ export function ConditionField({
   form,
   text,
   scriptPath,
+  scriptFile,
   editor,
   onForm,
   onText,
@@ -449,6 +450,8 @@ export function ConditionField({
   text: string
   /** Path of a script kept in a file, when the script is not inline. */
   scriptPath?: string
+  /** The file's text, rendered by the caller (it owns the host client). */
+  scriptFile?: ReactNode
   editor: PanelEditor
   /** Build the edit that switches form. */
   onForm: (form: ConditionForm) => (manifest: ExecutionManifest) => StructureEditResult
@@ -483,9 +486,12 @@ export function ConditionField({
       {form === "none" ? (
         <p className="text-[12px] text-on-surface-variant">The result is the value input.</p>
       ) : scriptPath !== undefined ? (
-        <p data-testid={`${testId}-file`} className="break-all font-mono text-[11px] text-on-surface-variant">
-          Script file {scriptPath}
-        </p>
+        <div className="space-y-1">
+          <p data-testid={`${testId}-file`} className="break-all font-mono text-[11px] text-on-surface-variant">
+            Script file {scriptPath}
+          </p>
+          {scriptFile}
+        </div>
       ) : (
         <textarea
           data-testid={`${testId}-text`}

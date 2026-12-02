@@ -177,7 +177,7 @@ describe("LocalStorage extra branches", () => {
     const file = path.join(home, "ok.ecp.json")
     writeFileSync(file, '{"ok":true}')
     expect(await storage.readExecutionFile(file)).toContain("ok")
-    expect(await storage.readTextFile(file)).toContain("ok")
+    expect(await storage.readScriptFile(home, file)).toContain("ok")
     await expect(storage.readExecutionFile(path.join(home, "missing.ecp.json"))).rejects.toMatchObject({
       code: "ECP_NOT_FOUND",
     })

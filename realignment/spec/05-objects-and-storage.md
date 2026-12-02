@@ -20,6 +20,7 @@ $ECP_HOME/
 ├── store/
 │   ├── executions/<id>.ecp.json    saved executions (manifest only)
 │   ├── executions/<id>.meta.json   { id, version, manifestHash, createdAt, updatedAt, warnings }
+│   ├── executions/<id>/            the saved execution's folder: script files from commit `scripts`
 │   └── configs/<plugin-short>/<name>.json
 ├── runs/<runId>/
 │   ├── run.json                    run record

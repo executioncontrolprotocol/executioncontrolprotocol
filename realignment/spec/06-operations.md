@@ -52,8 +52,11 @@ type RetrieveOutput =
   Exactly one of `id` or `path`. A host whose storage has no paths returns `ECP_REQUEST_INVALID`
   for `path`.
 - `include: ["scripts"]` (execution only; otherwise `ECP_REQUEST_INVALID`) adds
-  `scripts: { "<relative path>": "<text>" }` for the execution's script files. Each value is at
-  most 2 MB.
+  `scripts: { "<path as written>": "<text>" }` for every script file the manifest references
+  (transform step `script.path`, `if` `script.path`, `$script.path`), by path or by id. Each value
+  is at most 2 MB. A script that cannot be read (missing, outside the execution folder, too large)
+  is left out of `scripts` and listed in `scriptErrors: { "<path>": "<reason>" }` instead; one bad
+  script never fails the retrieve.
 - `filter.dir` (execution list only) lists `*.ecp.json` under that directory: depth 3, max 200,
   skipping `node_modules` and dot-folders. Same list envelope as a stored list
   (`{ type, items, total }`). A directory entry is `{ path, version }` with the opaque string
@@ -151,9 +154,12 @@ type CommitOutput = { type: string; id?: string; version: number | string | null
   The default remains strict: errors reject with `ECP_MANIFEST_INVALID`. `draft` applies to
   `object` and to the manifest produced by `patch`. A load or base-structure failure still
   rejects.
-- `scripts` (execution only) writes those relative files with the manifest. The host resolves
-  them against the execution's directory. A key that is absolute or escapes that directory is
-  `ECP_REQUEST_INVALID`. Each value is at most 2 MB.
+- `scripts` (execution only) writes those relative files with the manifest, into the execution
+  folder (02): beside the `.ecp.json` for a path, the stored execution's folder for an id.
+  Validation reads them in place of the files on disk. A key that is absolute, has a `..` segment
+  or links outside that folder is `ECP_REQUEST_INVALID`. A host that keeps no files for stored
+  executions refuses `scripts` with an id (`ECP_REQUEST_INVALID`). Each value is at most 2 MB.
+  Deleting a stored execution removes its folder.
 
 ## Patch format
 
@@ -189,7 +195,7 @@ JSON object). Unknown id â†’ `ECP_PATCH_INVALID`. A patch that fails to apply â†
 | `ECP_COMMIT_CONFLICT` | Two writers for one key, `create` in a loop, `create` on an existing key | 422 / run-time | 2 / 1 |
 | `ECP_RETURNS_UNRESOLVED` | `execution.returns` key never produced (error) or maybe (warning) | 422 | 2 |
 | `ECP_EXPR_INVALID` | `if`/`end` `expression` syntax, or `$expr` used in an input | 422 | 2 |
-| `ECP_SCRIPT_INVALID` | `$script` syntax, missing file, both/neither of source/path | 422 / run-time | 2 / 1 |
+| `ECP_SCRIPT_INVALID` | `$script` syntax, missing file, path outside the execution folder, both/neither of source/path | 422 / run-time | 2 / 1 |
 | `ECP_CONFIG_UNKNOWN` | Named config doesn't exist | 422 | 2 |
 | `ECP_CONFIG_INVALID` | Config fails the plugin's config schema | 422 | 2 |
 | `ECP_PATCH_INVALID` | Patch can't be applied | 422 | 2 |

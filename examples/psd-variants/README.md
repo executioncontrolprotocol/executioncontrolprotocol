@@ -28,7 +28,8 @@ Into the Woods,New trail gear has landed,forest.jpg
 6. **`build-variants`** (`loop` `forEach` over the rows, `concurrency: 2`, `onError: "fail"`), per row:
    - `composite` applies the row's edits to the template and returns a PSD;
    - `reflow`, `inspect`, `structure` build and check the artboards (the
-     [`psd-artboards-renditions`](../psd-artboards-renditions) scripts, shared by path);
+     [`psd-artboards-renditions`](../psd-artboards-renditions) scripts, copied into `scripts/` because script paths
+     must stay inside the execution folder);
    - `artboards` selects the new artboards (the plan's sizes, not the Original) and `render` exports one JPEG each;
    - `summary` is the row's result: `{ title, background, ok, problems, renditions: [{ name, file }] }`.
 

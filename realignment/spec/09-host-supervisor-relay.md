@@ -98,7 +98,7 @@ with `host.json` on clean and idle stop.
 | `POST /v1/retrieve` | token | `RetrieveInput` → envelope |
 | `POST /v1/execute` | token | `ExecuteInput` → envelope |
 | `POST /v1/commit` | token | `CommitInput` → envelope |
-| `GET /v1/watch?types=run,execution,config&runId=…&id=…&path=…` | token | Server-sent events stream; `id` and `path` are the execution address from 06, at most one of them; `path` watches that file and its `$script.path` files; `id` watches that stored execution; also storage changes and run events (04); heartbeat comment every 15 s. A path on a host with no paths is `ECP_REQUEST_INVALID` |
+| `GET /v1/watch?types=run,execution,config&runId=…&id=…&path=…` | token | Server-sent events stream; `id` and `path` are the execution address from 06, at most one of them; `path` watches that file and every script file it references inside its folder (`script.path` on steps and `if`, `$script.path`); `id` watches that stored execution; also storage changes and run events (04); heartbeat comment every 15 s. A path on a host with no paths is `ECP_REQUEST_INVALID` |
 | `POST /v1/admin/drain` | token | `{ timeoutMs }` → `{ interrupted: [runIds] }` |
 | `POST /v1/admin/shutdown` | token | `{}` → `{}` then exit |
 | `GET /app/*` | none for the static bundle; the App's API calls need the token | Prebuilt App |

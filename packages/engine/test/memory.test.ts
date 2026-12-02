@@ -71,7 +71,14 @@ describe("MemoryStorage", () => {
     expect(await storage.listConfigs("@executioncontrolprotocol/other")).toEqual([])
     await storage.deleteConfig("test/default", 1)
     expect(await storage.getConfig("test/default")).toBeUndefined()
-    await expect(storage.readTextFile("/tmp/script.js")).resolves.toBe("contents:/tmp/script.js")
+    await expect(storage.readScriptFile("/tmp", "/tmp/script.js")).resolves.toBe("contents:/tmp/script.js")
+    expect(storage.storedExecutionDir("x")).toBeUndefined()
+    await expect(
+      storage.putExecution("x", { schema: "@executioncontrolprotocol.execution", version: "2.0", steps: [] } as never, {
+        create: true,
+        scripts: { "a.js": "1" },
+      }),
+    ).rejects.toMatchObject({ code: "ECP_REQUEST_INVALID" })
     const bare = new MemoryStorage()
     await expect(bare.readExecutionFile("/tmp/x.ecp.json")).rejects.toMatchObject({ code: "ECP_NOT_FOUND" })
   })

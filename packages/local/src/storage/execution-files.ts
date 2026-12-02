@@ -5,6 +5,7 @@ import type { ExecutionFiles, ExecutionManifest } from "@executioncontrolprotoco
 import { atomicWriteText, withFileLock } from "./atomic.js"
 import { StorageError } from "./errors.js"
 import { EXECUTION_FILE_MAX_BYTES } from "./paths.js"
+import { scriptPathEntriesOf, scriptWriteTargets, writeScriptTargets } from "./scripts.js"
 
 /** Max bytes for a script value in commit/retrieve `scripts` maps (spec 06). */
 export const SCRIPTS_MAP_MAX_BYTES = 2 * 1024 * 1024
@@ -63,81 +64,6 @@ function walkList(current: string, depth: number, out: string[]): void {
     }
     if (entry.isFile() && entry.name.endsWith(".ecp.json")) out.push(full)
   }
-}
-
-/**
- * Collect absolute `$script.path` values from a manifest.
- * @category Storage
- */
-export function scriptPathsOf(manifest: ExecutionManifest, baseDir: string): string[] {
-  const paths: string[] = []
-  visitScriptPaths(manifest, baseDir, paths)
-  return paths
-}
-
-/**
- * Collect manifest `$script.path` keys with resolved absolute paths.
- * @category Storage
- */
-export function scriptPathEntriesOf(
-  manifest: ExecutionManifest,
-  baseDir: string,
-): Array<{ key: string; absolute: string }> {
-  const entries: Array<{ key: string; absolute: string }> = []
-  visitScriptEntries(manifest, baseDir, entries)
-  return entries
-}
-
-function visitScriptPaths(value: unknown, baseDir: string, paths: string[]): void {
-  if (Array.isArray(value)) {
-    for (const item of value) visitScriptPaths(item, baseDir, paths)
-    return
-  }
-  if (value === null || typeof value !== "object") return
-  const record = value as Record<string, unknown>
-  if (typeof record.$script === "object" && record.$script !== null) {
-    const script = record.$script as { path?: unknown }
-    if (typeof script.path === "string") paths.push(path.resolve(baseDir, script.path))
-  }
-  for (const child of Object.values(record)) visitScriptPaths(child, baseDir, paths)
-}
-
-function visitScriptEntries(
-  value: unknown,
-  baseDir: string,
-  entries: Array<{ key: string; absolute: string }>,
-): void {
-  if (Array.isArray(value)) {
-    for (const item of value) visitScriptEntries(item, baseDir, entries)
-    return
-  }
-  if (value === null || typeof value !== "object") return
-  const record = value as Record<string, unknown>
-  if (typeof record.$script === "object" && record.$script !== null) {
-    const script = record.$script as { path?: unknown }
-    if (typeof script.path === "string") {
-      entries.push({ key: script.path, absolute: path.resolve(baseDir, script.path) })
-    }
-  }
-  if (typeof record.script === "object" && record.script !== null) {
-    const script = record.script as { path?: unknown }
-    if (typeof script.path === "string") {
-      entries.push({ key: script.path, absolute: path.resolve(baseDir, script.path) })
-    }
-  }
-  for (const child of Object.values(record)) visitScriptEntries(child, baseDir, entries)
-}
-
-/**
- * Resolve a script map key relative to an execution directory.
- * @category Storage
- */
-export function resolveScriptKey(executionDir: string, key: string): string | "absolute" | "escape" {
-  if (path.isAbsolute(key)) return "absolute"
-  const resolved = path.resolve(executionDir, key)
-  const relative = path.relative(executionDir, resolved)
-  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return "escape"
-  return resolved
 }
 
 async function scriptStatesForVersion(
@@ -220,21 +146,7 @@ export class LocalExecutionFiles implements ExecutionFiles {
         code: "ECP_REQUEST_INVALID",
       })
     }
-    if (opts?.scripts) {
-      for (const [key, value] of Object.entries(opts.scripts)) {
-        const target = resolveScriptKey(executionDir, key)
-        if (target === "absolute" || target === "escape") {
-          throw Object.assign(new Error("ECP_REQUEST_INVALID: script key must be relative to the execution file."), {
-            code: "ECP_REQUEST_INVALID",
-          })
-        }
-        if (Buffer.byteLength(value, "utf8") > SCRIPTS_MAP_MAX_BYTES) {
-          throw Object.assign(new Error(`ECP_REQUEST_INVALID: script exceeds ${SCRIPTS_MAP_MAX_BYTES} bytes.`), {
-            code: "ECP_REQUEST_INVALID",
-          })
-        }
-      }
-    }
+    const scriptTargets = opts?.scripts ? scriptWriteTargets(executionDir, opts.scripts, SCRIPTS_MAP_MAX_BYTES) : []
     return withFileLock(resolved, async () => {
       if (!existsSync(resolved)) {
         throw new StorageError("ECP_NOT_FOUND", `File ${resolved} was not found.`)
@@ -246,12 +158,7 @@ export class LocalExecutionFiles implements ExecutionFiles {
           `Execution ${resolved} is at version ${current.version}.`,
         )
       }
-      if (opts?.scripts) {
-        for (const [key, value] of Object.entries(opts.scripts)) {
-          const target = resolveScriptKey(executionDir, key) as string
-          await atomicWriteText(target, value)
-        }
-      }
+      await writeScriptTargets(scriptTargets)
       await atomicWriteText(resolved, text)
       const manifest = JSON.parse(text) as ExecutionManifest
       const version = await this.versionOf(resolved, text, manifest)
@@ -292,28 +199,4 @@ export class LocalExecutionFiles implements ExecutionFiles {
     return rows
   }
 
-  /** Read referenced scripts as relative path → text. */
-  async readScripts(executionDir: string, manifest: ExecutionManifest): Promise<Record<string, string>> {
-    const base = path.resolve(executionDir)
-    const out: Record<string, string> = {}
-    for (const entry of scriptPathEntriesOf(manifest, base)) {
-      const relative = path.relative(base, entry.absolute)
-      if (relative.startsWith("..") || path.isAbsolute(relative)) {
-        throw Object.assign(new Error("ECP_REQUEST_INVALID: script path escapes the execution directory."), {
-          code: "ECP_REQUEST_INVALID",
-        })
-      }
-      if (!existsSync(entry.absolute)) {
-        throw new StorageError("ECP_NOT_FOUND", `Script file ${entry.absolute} was not found.`)
-      }
-      const size = statSync(entry.absolute).size
-      if (size > SCRIPTS_MAP_MAX_BYTES) {
-        throw Object.assign(new Error(`ECP_REQUEST_INVALID: script file exceeds ${SCRIPTS_MAP_MAX_BYTES} bytes.`), {
-          code: "ECP_REQUEST_INVALID",
-        })
-      }
-      out[entry.key] = readFileSync(entry.absolute, "utf8")
-    }
-    return out
-  }
 }

@@ -35,9 +35,13 @@ export {
   listExecutionFilePaths,
   LocalExecutionFiles,
   manifestExecutionText,
-  resolveScriptKey,
   SCRIPTS_MAP_MAX_BYTES,
+} from "./storage/execution-files.js"
+export {
+  readContainedScript,
+  readExecutionScripts,
   scriptPathEntriesOf,
   scriptPathsOf,
-} from "./storage/execution-files.js"
+  scriptWriteTargets,
+} from "./storage/scripts.js"
 export { LocalSecrets, envNameForKey, canonicalSecretKey } from "./secrets/secrets.js"

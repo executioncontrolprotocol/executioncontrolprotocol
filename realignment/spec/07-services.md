@@ -93,14 +93,16 @@ interface CapabilityCall {
 interface StorageProvider extends Lifecycle {
   getExecution(id: string): Promise<StoredExecution | undefined>
   listExecutions(): Promise<StoredExecutionSummary[]>
-  putExecution(id: string, manifest: ExecutionManifest, opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[] }): Promise<{ version: number }>
-  deleteExecution(id: string, ifVersion: number): Promise<void>
+  putExecution(id: string, manifest: ExecutionManifest, opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> }): Promise<{ version: number }>
+  deleteExecution(id: string, ifVersion: number): Promise<void>    // also removes the stored execution's folder
+  storedExecutionDir(id: string): string | undefined              // execution folder for a stored id; undefined when the host keeps no files
   getConfig(id: string): Promise<ConfigObject | undefined>
   listConfigs(plugin?: string): Promise<ConfigObject[]>
   putConfig(config: ConfigObject, opts: { ifVersion?: number; create?: boolean }): Promise<{ version: number }>
   deleteConfig(id: string, ifVersion: number): Promise<void>
   readExecutionFile(absolutePath: string): Promise<string>        // for { path } executions
-  readTextFile(absolutePath: string): Promise<string>             // for $script.path
+  readScriptFile(executionDir: string, absolutePath: string): Promise<string>  // script paths; must resolve inside executionDir after symlinks (02)
+  readScripts(executionDir: string, manifest: ExecutionManifest): Promise<{ scripts: Record<string, string>; errors: Record<string, string> }>
   runs: RunStore
   watch(listener: (change: StorageChange) => void): () => void
 }

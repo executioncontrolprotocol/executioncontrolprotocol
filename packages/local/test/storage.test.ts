@@ -117,7 +117,7 @@ describe("LocalStorage", () => {
     await expect(storage.readExecutionFile(big)).rejects.toMatchObject({ code: "ECP_INPUT_INVALID" })
     const script = path.join(home, "script.js")
     writeFileSync(script, "x".repeat(1 * 1024 * 1024 + 1))
-    await expect(storage.readTextFile(script)).rejects.toMatchObject({ code: "ECP_INPUT_INVALID" })
+    await expect(storage.readScriptFile(home, script)).rejects.toMatchObject({ code: "ECP_SCRIPT_INVALID" })
     await host.stop()
   })
 
