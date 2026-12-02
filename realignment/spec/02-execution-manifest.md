@@ -178,12 +178,24 @@ Path syntax: `state` followed by one or more segments; a segment is a property n
 (`[A-Za-z_$][A-Za-z0-9_$-]*`) or an array index (`[0-9]+`): `state.doc.layers.0.name`.
 `$state` paths use the same segments without the `state.` prefix.
 
+**Script folder rule.** Every script `path` (a transform step's `script.path`, an `if`
+`script.path`, and `$script.path`) is relative to the **execution folder** and must stay inside it:
+
+- The execution folder is the directory of the `.ecp.json` for a file-referenced execution, and
+  the stored execution's own folder (`store/executions/<id>/` on the local host) for a
+  `commit`-saved one. Inline executions have no folder and can only use `source`.
+- An absolute path (POSIX, Windows drive, UNC) or any `..` segment is `ECP_SCRIPT_INVALID`, at
+  validation and at run time alike. To share a script between executions, copy it into each
+  folder.
+- The host re-checks the file after following symlinks; a script that links outside the folder is
+  `ECP_SCRIPT_INVALID`.
+- Validation, the executor, `retrieve include: ["scripts"]` and the watcher all apply this one
+  rule (engine `resolveScriptPath` plus the storage provider's `readScriptFile`).
+
 `$script` rules:
 
 - Exactly one of `source` and `path`.
-- `path` is resolved relative to the directory of the execution file (file-referenced
-  executions) or of the stored execution (`commit`-saved executions). Inline executions sent
-  over MCP/HTTP can only use absolute paths. The file MUST exist and be UTF-8.
+- `path` follows the **script folder rule** below. The file MUST exist and be UTF-8.
 - `params` values may be literals or `$ref` (resolved first, recursively). The
   serialised params object MUST be JSON (no `undefined`, functions, `NaN`).
 - The script text is parsed (never run) with acorn as a `script` (`ecmaVersion` default 2020,

@@ -10,8 +10,9 @@ views, runs and edits executions on the canvas. The JSON view stays read-only.
   directory (depth 3, max 200) to pick from. `ecp app --id <id>` opens a saved execution.
 - **Hot reload is always on** for path-opened executions: the App subscribes to
   `GET /v1/watch` with the `{ path }` or `{ id }` it opened; the host reports changes to that
-  execution and to every `$script.path` file; there is no toggle. Saved executions (by id)
-  reload on storage changes the same way. The App reads the token
+  execution and to every script file it references (`script.path` on steps and `if`,
+  `$script.path`); there is no toggle. Saved executions (by id) reload on storage changes the same
+  way; their scripts change through `commit`, which is a storage change. The App reads the token
   from the fragment, keeps it in `sessionStorage`, removes the fragment from the URL
   (`history.replaceState`), and sends `Authorization: Bearer` on every API call.
 - The home view (no `open`) lists executions via `retrieve { type: "execution", filter: { dir } }`
@@ -24,7 +25,7 @@ views, runs and edits executions on the canvas. The JSON view stays read-only.
 | View | Content | Data |
 | --- | --- | --- |
 | Graph | React Flow canvas: steps and one control node per `if` / `loop` / `parallel`; each node has a **FLOW** section (`do` in, `then` / `else` / `each` / `path N` out) and a **DATA** section (typed ports). Flow lines are derived from the manifest tree (never stored) and drawn between flow ports (`ecp-flow` edges); data branches (`ecp-data` edges) are drawn for `$ref` / `$state` only; `manifest.detached` nodes sit off the main chain with a **disconnected** badge | `retrieve { type: "execution", id or path }` |
-| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
+| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. Every script the node references is shown, inline or from its file (`retrieve include: ["scripts"]`, by path or id); an unreadable file shows its `scriptErrors` reason in place. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
 | Add-node menu | **Core** group first (control node and `contract: "step"` + `code: "script"` capabilities), then plugin groups | `retrieve { type: "capability" }` |
 | Edge panel | Selected branch: source node and port, target node and port, and a **Delete** button that removes the `$ref` (the input becomes unbound; validation reports it when required). Nothing else is editable here. Autosave via `commit { type: "execution", action: "update", id \| path, ifVersion, draft: true }` | execution `commit` |
 | Validation | Issues list (code, message, path, suggestions); clicking an issue selects the node; nodes with errors get an error badge | `issues` from execution `retrieve` and draft `commit`; `execute { mode: "validate" }` |
@@ -39,7 +40,8 @@ The App calls only these host routes (09):
 - `POST /v1/retrieve`, `POST /v1/execute`, `POST /v1/commit`.
 - `GET /v1/watch` with the same `{ id }` or `{ path }` address as `retrieve`, plus the existing
   `types` and `runId` query parameters. For a path, the host streams a change event whenever the
-  execution file **or any of its `$script.path` files** changes (`fs.watch`, 100 ms debounce, 2 s
+  execution file **or any script file it references** (step and `if` `script.path`,
+  `$script.path`, inside the execution folder) changes (`fs.watch`, 100 ms debounce, 2 s
   poll fallback); the set of watched script files is recomputed after each reload.
 - `GET /v1/runs/:runId/artifacts/:name` (artifact names, not filesystem paths). Names must pass
   `assertSafeArtifactName`; unknown or invalid names return `ECP_NOT_FOUND`. The run output

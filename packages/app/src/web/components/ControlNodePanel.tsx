@@ -53,6 +53,8 @@ export interface ControlNodePanelProps extends PanelEditContext {
   node: ReactFlowNode
   issues: ValidationIssue[]
   onOpenCapabilityMenu?: (clientX: number, clientY: number, placement: AddStepPlacement) => void
+  /** Renders the text of a script file referenced by `script.path` (key as written in the manifest). */
+  renderScriptFile?: (manifestKey: string) => ReactNode
 }
 
 function KeyedValue({ label, children }: { label: string; children: ReactNode }) {
@@ -68,7 +70,15 @@ function KeyedValue({ label, children }: { label: string; children: ReactNode })
  * Unified panel for `if`, `forEach` / `for` loops and `parallel`.
  * @category App
  */
-export function ControlNodePanel({ node, issues, manifest, fieldEpoch, onOpenCapabilityMenu: _onOpenCapabilityMenu, ...ctx }: ControlNodePanelProps) {
+export function ControlNodePanel({
+  node,
+  issues,
+  manifest,
+  fieldEpoch,
+  onOpenCapabilityMenu: _onOpenCapabilityMenu,
+  renderScriptFile,
+  ...ctx
+}: ControlNodePanelProps) {
   const editor = usePanelEditor({ manifest, fieldEpoch, ...ctx })
   const data = node.data as ReactFlowControlData
   const source = manifest ? locateNode(manifest, node.id)?.node : undefined
@@ -188,6 +198,7 @@ export function ControlNodePanel({ node, issues, manifest, fieldEpoch, onOpenCap
             form={form}
             text={conditionText}
             scriptPath={ifSource?.script?.path}
+            scriptFile={ifSource?.script?.path !== undefined ? renderScriptFile?.(ifSource.script.path) : undefined}
             editor={editor}
             onForm={(next) => (current) =>
               setIfConditionForm(current, node.id, next === "script" ? "script" : "expression")

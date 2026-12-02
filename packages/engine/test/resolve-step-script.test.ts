@@ -21,11 +21,37 @@ describe("resolveStepScript", () => {
   it("rejects a missing marker, missing code, and unreadable or missing files", async () => {
     await expect(resolveStepScript(undefined)).rejects.toMatchObject({ code: "ECP_SCRIPT_INVALID" })
     await expect(resolveStepScript({ lang: "js" })).rejects.toThrow("Script must set source or path.")
-    await expect(resolveStepScript({ lang: "js", path: "t.js" })).rejects.toThrow("cannot be read")
+    await expect(resolveStepScript({ lang: "js", path: "t.js" })).rejects.toThrow("needs an execution folder")
+    await expect(resolveStepScript({ lang: "js", path: "t.js" }, undefined, dir)).rejects.toThrow("cannot be read")
     const missing = async () => {
       throw new Error("ENOENT")
     }
     await expect(resolveStepScript({ lang: "js", path: "t.js" }, missing, dir)).rejects.toThrow("was not found")
+  })
+
+  it("never reads a script outside the execution folder", async () => {
+    const reads: string[] = []
+    const read = async (file: string) => {
+      reads.push(file)
+      return "return 1"
+    }
+    for (const outside of ["../secret.js", "scripts/../../secret.js", "/etc/secret.js", "C:/secret.js", "\\\\host\\share\\x.js"]) {
+      await expect(resolveStepScript({ lang: "js", path: outside }, read, dir)).rejects.toMatchObject({
+        code: "ECP_SCRIPT_INVALID",
+      })
+    }
+    expect(reads).toEqual([])
+  })
+
+  it("reports a reader's folder refusal as the script error", async () => {
+    const refuse = async () => {
+      throw Object.assign(new Error("ECP_SCRIPT_INVALID: Script file x links outside the execution folder."), {
+        code: "ECP_SCRIPT_INVALID",
+      })
+    }
+    await expect(resolveStepScript({ lang: "js", path: "x.js" }, refuse, dir)).rejects.toThrow(
+      "Script file x links outside the execution folder.",
+    )
   })
 
   it("checks syntax against the declared ecmaVersion", async () => {

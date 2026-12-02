@@ -25,6 +25,11 @@ export class HomePaths {
     return path.join(this.executionsDir(), `${id}.ecp.json`)
   }
 
+  /** Folder for one stored execution's script files: `store/executions/<id>/`. */
+  executionFolder(id: string): string {
+    return path.join(this.executionsDir(), id)
+  }
+
   /** Meta path for one execution. */
   executionMeta(id: string): string {
     return path.join(this.executionsDir(), `${id}.meta.json`)

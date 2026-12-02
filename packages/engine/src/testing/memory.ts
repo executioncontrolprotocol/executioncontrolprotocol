@@ -1,6 +1,7 @@
 import type {
   ConfigObject,
   ExecutionManifest,
+  ExecutionScripts,
   LoopPartialFile,
   RunDetail,
   RunEvent,
@@ -14,6 +15,7 @@ import type {
   StoredExecutionSummary,
   ValidationIssue,
 } from "@executioncontrolprotocol/protocol"
+import { resolveScriptPath, scriptKeysOf } from "../execute/script-path.js"
 
 /**
  * Storage failure the in-memory provider throws. Operations map these to the catalogue.
@@ -110,8 +112,13 @@ export class MemoryStorage implements StorageProvider {
   async putExecution(
     id: string,
     manifest: ExecutionManifest,
-    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[] },
+    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> },
   ): Promise<{ version: number }> {
+    if (opts.scripts && Object.keys(opts.scripts).length > 0) {
+      throw Object.assign(new Error("ECP_REQUEST_INVALID: This host keeps no script files for stored executions."), {
+        code: "ECP_REQUEST_INVALID",
+      })
+    }
     const current = this.executions.get(id)
     if (opts.create && current) {
       throw new StorageError("ECP_ALREADY_EXISTS", `Execution ${id} already exists.`)
@@ -205,9 +212,32 @@ export class MemoryStorage implements StorageProvider {
     return this.readFile(absolutePath)
   }
 
-  /** Read a script file through the injected reader. */
-  async readTextFile(absolutePath: string): Promise<string> {
+  /** Stored executions have no folder in memory. */
+  storedExecutionDir(_id: string): string | undefined {
+    return undefined
+  }
+
+  /** Read a script file through the injected reader (the engine has already checked the folder rule). */
+  async readScriptFile(_executionDir: string, absolutePath: string): Promise<string> {
     return this.readFile(absolutePath)
+  }
+
+  /** Read every script a manifest references through the injected reader. */
+  async readScripts(executionDir: string, manifest: ExecutionManifest): Promise<ExecutionScripts> {
+    const out: ExecutionScripts = { scripts: {}, errors: {} }
+    for (const key of scriptKeysOf(manifest)) {
+      const resolved = resolveScriptPath(executionDir, key)
+      if (!resolved.ok) {
+        out.errors[key] = resolved.message
+        continue
+      }
+      try {
+        out.scripts[key] = await this.readFile(resolved.absolute)
+      } catch {
+        out.errors[key] = `Script file ${key} was not found.`
+      }
+    }
+    return out
   }
 
   /** Subscribe to changes. The return value unsubscribes. */

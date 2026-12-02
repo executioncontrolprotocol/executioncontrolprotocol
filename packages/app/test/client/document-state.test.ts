@@ -354,6 +354,26 @@ describe("document-state", () => {
       "gone.js",
     )
     expect(miss.ok).toBe(false)
+    const outside = scriptTextFromRetrieve(
+      {
+        ok: true,
+        data: {
+          type: "execution",
+          item: {
+            path: "/a.ecp.json",
+            version: "e".repeat(64),
+            manifest,
+            issues: [],
+            warnings: [],
+            updatedAt: new Date().toISOString(),
+            scripts: {},
+            scriptErrors: { "../x.js": "Script path ../x.js leaves the execution folder." },
+          },
+        },
+      },
+      "../x.js",
+    )
+    expect(outside).toEqual({ ok: false, message: "Script path ../x.js leaves the execution folder." })
     const refused = scriptTextFromRetrieve(
       { ok: false, error: { code: "ECP_NOT_FOUND", message: "Script missing" } },
       "gone.js",

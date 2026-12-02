@@ -472,7 +472,7 @@
       },
       "script": {
         "lang": "js",
-        "path": "../psd-artboards-renditions/scripts/plan-layout.js"
+        "path": "scripts/plan-layout.js"
       },
       "as": "plan"
     },
@@ -530,7 +530,7 @@
                   "content": {
                     "$script": {
                       "lang": "js",
-                      "path": "../psd-artboards-renditions/scripts/reflow-artboards.uxp.js",
+                      "path": "scripts/reflow-artboards.uxp.js",
                       "params": {
                         "plan": {
                           "$ref": "state.plan"
@@ -625,7 +625,7 @@
           },
           "script": {
             "lang": "js",
-            "path": "../psd-artboards-renditions/scripts/check-structure.js"
+            "path": "scripts/check-structure.js"
           },
           "as": "structure"
         },

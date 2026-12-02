@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { expect, test, type Page } from "@playwright/test"
@@ -62,6 +62,35 @@ test.describe("control node editing", () => {
     await expect.poll(() => readFileSync(branchLoopPath, "utf8").includes('"mode": "for"'), { timeout: 15_000 }).toBe(true)
     await page.getByTestId("control-field-kind").selectOption("if")
     await expect.poll(() => readFileSync(branchLoopPath, "utf8").includes('"type": "if"'), { timeout: 15_000 }).toBe(true)
+  })
+
+  test("if condition script file shows its text and reloads on change", async ({ page }) => {
+    const dir = path.join(harness.workDir, "if-script")
+    mkdirSync(path.join(dir, "scripts"), { recursive: true })
+    const scriptPath = path.join(dir, "scripts", "pick.js")
+    writeFileSync(scriptPath, "return input.expand === true\n")
+    const manifest = JSON.parse(readFileSync(branchLoopSource, "utf8")) as { steps: unknown[] }
+    const usePickScript = (steps: unknown[]): void => {
+      for (const step of steps as Array<Record<string, unknown>>) {
+        if (step.id === "pick") {
+          delete step.expression
+          step.script = { lang: "js", path: "scripts/pick.js" }
+        }
+        for (const key of ["steps", "then", "else"]) {
+          if (Array.isArray(step[key])) usePickScript(step[key] as unknown[])
+        }
+      }
+    }
+    usePickScript(manifest.steps)
+    const manifestPath = path.join(dir, "if-script.ecp.json")
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+
+    await open(page, manifestPath)
+    await page.getByTestId("ecp-if-pick").click()
+    await expect(page.getByTestId("control-condition-file")).toContainText("scripts/pick.js")
+    await expect(page.getByTestId("control-condition-script")).toHaveText("return input.expand === true\n")
+    writeFileSync(scriptPath, "return false\n")
+    await expect(page.getByTestId("control-condition-script")).toHaveText("return false\n", { timeout: 15_000 })
   })
 
   test("an if without else can become parallel", async ({ page }) => {

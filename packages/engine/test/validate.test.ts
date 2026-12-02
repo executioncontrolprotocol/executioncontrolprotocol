@@ -155,7 +155,7 @@ describe("validation edges", () => {
       ] as ExecutionManifest["steps"]),
       { capabilities },
     )
-    expect(relative.issues.some((issue) => issue.message.includes("no directory"))).toBe(true)
+    expect(relative.issues.some((issue) => issue.message.includes("needs an execution folder"))).toBe(true)
     const unread = await validateExecution(
       execution([
         { id: "scripted", uses: bounded.id, input: { text: { $script: { lang: "js", path: "banner.js" } } }, as: "scripted" },

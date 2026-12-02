@@ -124,11 +124,13 @@ function ReadOnlyFileBody({
   source,
   manifestKey,
   reloadKey,
+  testId = "node-input-script-file",
 }: {
   client: AppHostClient
   source: ExecutionSource
   manifestKey: string
   reloadKey: number
+  testId?: string
 }) {
   const [text, setText] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -157,7 +159,7 @@ function ReadOnlyFileBody({
   }, [client, manifestKey, reloadKey, source])
   if (error) return <p className="text-[11px] text-error">{error}</p>
   return (
-    <pre data-testid="node-input-script-file" className="max-h-72 overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface">
+    <pre data-testid={testId} className="max-h-72 overflow-auto rounded bg-surface-container-lowest p-2 font-mono text-[11px] text-on-surface">
       {text ?? "Loading…"}
     </pre>
   )
@@ -529,6 +531,15 @@ export function NodePanel({
         scheduleTextEdit={scheduleTextEdit}
         flushTextEdit={flushTextEdit}
         onOpenCapabilityMenu={onOpenCapabilityMenu}
+        renderScriptFile={(manifestKey) => (
+          <ReadOnlyFileBody
+            client={client}
+            source={source}
+            manifestKey={manifestKey}
+            reloadKey={reloadKey}
+            testId="control-condition-script"
+          />
+        )}
       />
     )
   }

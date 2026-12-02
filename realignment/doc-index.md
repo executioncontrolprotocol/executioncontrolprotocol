@@ -21,7 +21,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
 | Examples | 16 |
-| Other | 43 |
+| Other | 44 |
 
 ## All files
 
@@ -160,6 +160,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/publisher-azure-upload.md` | Other | current |
 | `.changeset/remove-input-expr.md` | Other | current |
 | `.changeset/retrieve-schema-config-secrets.md` | Other | current |
+| `.changeset/script-folder-boundary.md` | Other | current |
 | `.github/rulesets/README.md` | Other | current |
 | `.github/workflows/README.md` | Other | current |
 | `packages/app/DESIGN.md` | Other | current |

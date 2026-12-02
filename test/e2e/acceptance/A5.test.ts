@@ -28,7 +28,7 @@ describe("A5 $script path/source, syntax, maxLength", () => {
           {
             id: "scripted",
             uses: "@executioncontrolprotocol/test.bounded",
-            input: { text: { $script: { lang: "js", path: scriptPath } } },
+            input: { text: { $script: { lang: "js", path: "ok.js" } } },
             as: "out",
           },
         ],
@@ -41,6 +41,28 @@ describe("A5 $script path/source, syntax, maxLength", () => {
     ).data.result?.out?.text
     expect(pathText).toContain("1")
     expect(pathText!.length).toBeLessThanOrEqual(40)
+
+    // Script paths must stay inside the execution folder: an absolute path is refused.
+    const byAbsolute = path.join(home, "script-absolute.ecp.json")
+    writeFileSync(
+      byAbsolute,
+      `${JSON.stringify({
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [
+          {
+            id: "scripted",
+            uses: "@executioncontrolprotocol/test.bounded",
+            input: { text: { $script: { lang: "js", path: scriptPath } } },
+            as: "out",
+          },
+        ],
+      })}\n`,
+    )
+    const absoluteRun = await runEcp(["execute", byAbsolute, "--json"], { env })
+    expect(absoluteRun.code).not.toBe(0)
+    expect(absoluteRun.stdout).toContain("ECP_SCRIPT_INVALID")
+    expect(absoluteRun.stdout).toContain("must be relative to the execution folder")
 
     const bySource = path.join(home, "script-source.ecp.json")
     writeFileSync(

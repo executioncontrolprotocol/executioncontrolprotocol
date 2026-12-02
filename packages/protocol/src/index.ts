@@ -172,6 +172,7 @@ export type {
   SecretsProvider as SecretsProviderService,
   ServiceToken,
   ExecutionFiles,
+  ExecutionScripts,
   StorageProvider as StorageProviderService,
 } from "./services.js"
 export type {

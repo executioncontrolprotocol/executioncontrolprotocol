@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, mkdtempSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
@@ -495,7 +495,143 @@ describe("path-addressed retrieve and commit", () => {
     await host.stop()
   })
 
-  it("refuses scripts on stored id commit", async () => {
+  it("keeps a stored execution's scripts in its own folder", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ecp-stored-scripts-"))
+    const { host } = await startLocalHost(home)
+    const scripted: ExecutionManifest = {
+      ...echo,
+      execution: { id: "scripted", label: "Scripted" },
+      steps: [
+        {
+          id: "s",
+          uses: "@executioncontrolprotocol/test.echo",
+          input: { value: { $script: { lang: "js", path: "scripts/a.js" } } },
+          as: "s",
+        },
+      ],
+    }
+    const created = await host.operations.commit({
+      type: "execution",
+      action: "create",
+      object: scripted,
+      scripts: { "scripts/a.js": "return 1" },
+    })
+    expect(created.ok).toBe(true)
+    const folder = path.join(home, "store", "executions", "scripted")
+    expect(readFileSync(path.join(folder, "scripts", "a.js"), "utf8")).toBe("return 1")
+
+    const got = await host.operations.retrieve({ type: "execution", id: "scripted", include: ["scripts"] })
+    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
+    const item = got.data.item as { scripts?: Record<string, string>; scriptErrors?: unknown; issues: Array<{ code: string }> }
+    expect(item.scripts).toEqual({ "scripts/a.js": "return 1" })
+    expect(item.scriptErrors).toBeUndefined()
+    expect(item.issues.filter((issue) => issue.code === "ECP_SCRIPT_INVALID")).toEqual([])
+
+    const ran = await host.operations.execute({ execution: { id: "scripted" }, input: {} })
+    expect(ran.ok).toBe(true)
+
+    const escaping = await host.operations.commit({
+      type: "execution",
+      action: "update",
+      id: "scripted",
+      ifVersion: 1,
+      object: scripted,
+      scripts: { "../other/a.js": "return 2" },
+    })
+    expect(escaping.ok).toBe(false)
+    if (!escaping.ok) expect(escaping.error.code).toBe("ECP_REQUEST_INVALID")
+
+    const deleted = await host.operations.commit({ type: "execution", action: "delete", id: "scripted", ifVersion: 1 })
+    expect(deleted.ok).toBe(true)
+    expect(existsSync(folder)).toBe(false)
+    await host.stop()
+  })
+
+  it("refuses scripts outside the execution folder in validation, execution and retrieve", async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "ecp-script-escape-"))
+    const inside = path.join(base, "flow")
+    mkdirSync(inside, { recursive: true })
+    writeFileSync(path.join(base, "outside.js"), "return 1")
+    writeFileSync(path.join(inside, "ok.js"), "return 2")
+    const manifest: ExecutionManifest = {
+      ...echo,
+      steps: [
+        {
+          id: "bad",
+          uses: "@executioncontrolprotocol/test.echo",
+          input: { value: { $script: { lang: "js", path: "../outside.js" } } },
+          as: "bad",
+        },
+        {
+          id: "good",
+          uses: "@executioncontrolprotocol/test.echo",
+          input: { value: { $script: { lang: "js", path: "ok.js" } } },
+          as: "good",
+        },
+      ],
+    }
+    const exec = path.join(inside, "flow.ecp.json")
+    writeFileSync(exec, manifestExecutionText(manifest))
+    const { host } = await startLocalHost(base)
+
+    const got = await host.operations.retrieve({ type: "execution", path: exec, include: ["scripts"] })
+    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
+    const item = got.data.item as {
+      scripts?: Record<string, string>
+      scriptErrors?: Record<string, string>
+      issues: Array<{ code: string; message: string }>
+    }
+    expect(item.scripts).toEqual({ "ok.js": "return 2" })
+    expect(item.scriptErrors?.["../outside.js"]).toContain("leaves the execution folder")
+    const issue = item.issues.find((entry) => entry.code === "ECP_SCRIPT_INVALID")
+    expect(issue?.message).toBe(item.scriptErrors?.["../outside.js"])
+
+    const ran = await host.operations.execute({ execution: { path: exec }, input: {} })
+    expect(ran.ok).toBe(false)
+
+    const inline = await host.operations.execute({
+      execution: { ...manifest, steps: [manifest.steps[1]!] },
+      input: {},
+    })
+    expect(inline.ok).toBe(false)
+    await host.stop()
+  })
+
+  it("refuses a script that links outside the execution folder", async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "ecp-script-link-"))
+    const inside = path.join(base, "flow")
+    mkdirSync(inside, { recursive: true })
+    writeFileSync(path.join(base, "outside.js"), "return 1")
+    try {
+      symlinkSync(path.join(base, "outside.js"), path.join(inside, "link.js"))
+    } catch {
+      return // symlinks need extra rights on some Windows setups
+    }
+    const manifest: ExecutionManifest = {
+      ...echo,
+      steps: [
+        {
+          id: "s",
+          uses: "@executioncontrolprotocol/test.echo",
+          input: { value: { $script: { lang: "js", path: "link.js" } } },
+          as: "s",
+        },
+      ],
+    }
+    const exec = path.join(inside, "flow.ecp.json")
+    writeFileSync(exec, manifestExecutionText(manifest))
+    const { host } = await startLocalHost(base)
+    const got = await host.operations.retrieve({ type: "execution", path: exec, include: ["scripts"] })
+    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
+    const item = got.data.item as { scriptErrors?: Record<string, string>; issues: Array<{ code: string }> }
+    expect(item.scriptErrors?.["link.js"]).toContain("links outside the execution folder")
+    expect(item.issues.some((entry) => entry.code === "ECP_SCRIPT_INVALID")).toBe(true)
+    const ran = await host.operations.execute({ execution: { path: exec }, input: {} })
+    expect(ran.ok).toBe(false)
+    await host.stop()
+  })
+
+  it("refuses scripts on stored id commit when the host keeps no files", async () => {
     const { host, storage } = await startMemoryHost()
     await storage.putExecution("stored", echo, { create: true })
     const bad = await host.operations.commit({

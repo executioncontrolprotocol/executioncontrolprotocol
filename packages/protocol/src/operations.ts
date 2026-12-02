@@ -200,7 +200,10 @@ export interface CommitInput {
   path?: string
   /** Store despite L2/L3 validation errors when L1 passes (execution create/update only). */
   draft?: boolean
-  /** Relative script paths to write beside the execution (execution create/update only). */
+  /**
+   * Relative script paths to write into the execution folder (execution create/update only): beside
+   * the `.ecp.json` for a path, or the stored execution's own folder for an id.
+   */
   scripts?: Record<string, string>
 }
 
@@ -223,8 +226,16 @@ export interface ExecutionItem {
   warnings: ValidationIssue[]
   /** Last update time (ISO-8601). */
   updatedAt: string
-  /** Referenced `$script.path` file contents when `include` contains `scripts`. */
+  /**
+   * Referenced script file contents (`script.path` on steps and `if`, `$script.path` in input) when
+   * `include` contains `scripts`. Keys are the paths as written in the manifest.
+   */
   scripts?: Record<string, string>
+  /**
+   * Script paths from the manifest that could not be read (missing, outside the execution folder,
+   * too large), with the reason. Present with `scripts` when any read failed.
+   */
+  scriptErrors?: Record<string, string>
 }
 
 /**

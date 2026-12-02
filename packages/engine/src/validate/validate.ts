@@ -19,6 +19,7 @@ import baseSchema from "@executioncontrolprotocol/protocol/schemas/execution.bas
 import { canonicalJson, sha256Hex } from "../schema/canonical.js"
 import type { JsonSchema } from "../schema/json-schema.js"
 import { closeMatches } from "../schema/suggest.js"
+import { readScriptPath, type ScriptReader } from "../execute/script-path.js"
 import { checkDataFlow } from "./dataflow.js"
 import { registerXEcpFileKeyword } from "./file-access.js"
 import { checkExpression, checkScript, syntaxIssue } from "./expr.js"
@@ -57,10 +58,10 @@ export interface ValidateOptions {
   capabilities: readonly CapabilityEntry[]
   /** Known config objects. Named step configs must be here. */
   configs?: readonly ConfigObject[]
-  /** Directory of the execution file, for relative `$script` paths. */
+  /** Execution folder. Script paths must resolve inside it (see `resolveScriptPath`). */
   executionDir?: string
-  /** Read a `$script` file. The path is absolute. */
-  readText?: (absolutePath: string) => Promise<string>
+  /** Read a script file bound to {@link ValidateOptions.executionDir}. The path is absolute. */
+  readText?: ScriptReader
   /** Run input. When set, L4 checks it against `execution.accepts`. */
   input?: Record<string, unknown>
   /**
@@ -1075,27 +1076,7 @@ async function checkTransformScript(
     const failure = checkScript(source, version)
     if (failure) issues.push(syntaxIssue("ECP_SCRIPT_INVALID", `${pointer}/source`, failure, nodeId))
   } else if (scriptPath !== undefined) {
-    const absolute = resolvePath(options.executionDir, scriptPath)
-    if (!absolute) {
-      issues.push(
-        semantic(
-          "ECP_SCRIPT_INVALID",
-          `Script path ${scriptPath} is not absolute and the execution has no directory.`,
-          `${pointer}/path`,
-          nodeId,
-        ),
-      )
-    } else if (!options.readText) {
-      issues.push(semantic("ECP_SCRIPT_INVALID", `Script file ${scriptPath} cannot be read.`, `${pointer}/path`, nodeId))
-    } else {
-      try {
-        const text = await options.readText(absolute)
-        const failure = checkScript(text, typeof script.ecmaVersion === "number" ? script.ecmaVersion : 2020)
-        if (failure) issues.push(syntaxIssue("ECP_SCRIPT_INVALID", `${pointer}/path`, failure, nodeId))
-      } catch {
-        issues.push(semantic("ECP_SCRIPT_INVALID", `Script file ${scriptPath} was not found.`, `${pointer}/path`, nodeId))
-      }
-    }
+    await checkScriptFile(scriptPath, script.ecmaVersion, `${pointer}/path`, nodeId, options, issues)
   }
 }
 
@@ -1136,27 +1117,7 @@ async function checkScripts(
       const failure = checkScript(source, version)
       if (failure) issues.push(syntaxIssue("ECP_SCRIPT_INVALID", `${pointer}/$script/source`, failure, nodeId))
     } else if (scriptPath !== undefined) {
-      const absolute = resolvePath(options.executionDir, scriptPath)
-      if (!absolute) {
-        issues.push(
-          semantic(
-            "ECP_SCRIPT_INVALID",
-            `Script path ${scriptPath} is not absolute and the execution has no directory.`,
-            `${pointer}/$script/path`,
-            nodeId,
-          ),
-        )
-      } else if (!options.readText) {
-        issues.push(semantic("ECP_SCRIPT_INVALID", `Script file ${scriptPath} cannot be read.`, `${pointer}/$script/path`, nodeId))
-      } else {
-        try {
-          const text = await options.readText(absolute)
-          const failure = checkScript(text, typeof script.ecmaVersion === "number" ? script.ecmaVersion : 2020)
-          if (failure) issues.push(syntaxIssue("ECP_SCRIPT_INVALID", `${pointer}/$script/path`, failure, nodeId))
-        } catch {
-          issues.push(semantic("ECP_SCRIPT_INVALID", `Script file ${scriptPath} was not found.`, `${pointer}/$script/path`, nodeId))
-        }
-      }
+      await checkScriptFile(scriptPath, script.ecmaVersion, `${pointer}/$script/path`, nodeId, options, issues)
     }
     if (script.params !== undefined) await checkScripts(script.params, `${pointer}/$script/params`, nodeId, options, issues)
   }
@@ -1164,6 +1125,24 @@ async function checkScripts(
     if (key === "$script" || key === "$expr") continue
     await checkScripts(child, `${pointer}/${key}`, nodeId, options, issues)
   }
+}
+
+/** Read and syntax-check a script file through the same reader the executor uses. */
+async function checkScriptFile(
+  scriptPath: string,
+  ecmaVersion: unknown,
+  pointer: string,
+  nodeId: string | undefined,
+  options: ValidateOptions,
+  issues: ValidationIssue[],
+): Promise<void> {
+  const read = await readScriptPath(scriptPath, options.executionDir, options.readText)
+  if (!read.ok) {
+    issues.push(semantic("ECP_SCRIPT_INVALID", read.message, pointer, nodeId))
+    return
+  }
+  const failure = checkScript(read.text, typeof ecmaVersion === "number" ? ecmaVersion : 2020)
+  if (failure) issues.push(syntaxIssue("ECP_SCRIPT_INVALID", pointer, failure, nodeId))
 }
 
 function validateRunInput(manifest: unknown, input: Record<string, unknown>): ValidationIssue[] {
@@ -1231,12 +1210,6 @@ function readPointer(value: unknown, pointer: string): unknown {
   return current
 }
 
-function resolvePath(directory: string | undefined, filePath: string): string | undefined {
-  if (filePath.startsWith("/") || filePath.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(filePath)) return filePath
-  if (!directory) return undefined
-  const separator = directory.includes("\\") ? "\\" : "/"
-  return `${directory.replace(/[\\/]$/, "")}${separator}${filePath}`
-}
 
 /**
  * Stand-in for `$secret` / `$env` when validating config values against a plugin schema.

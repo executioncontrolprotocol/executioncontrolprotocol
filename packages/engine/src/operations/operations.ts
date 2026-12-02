@@ -6,6 +6,7 @@ import type {
   ExecuteData,
   ExecuteInput,
   ExecutionItem,
+  ExecutionScripts,
   ExecutionManifest,
   ExpressionEngine as ExpressionEngineService,
   EditorSchemaFiles as EditorSchemaFilesService,
@@ -33,6 +34,7 @@ import {
 import type { CaptureOneDelegate } from "../execute/capture-output.js"
 import type { ActiveRun } from "../execute/run.js"
 import { startExecution } from "../execute/run.js"
+import { resolveScriptPath, scriptKeysOf, type ScriptReader } from "../execute/script-path.js"
 import type { Operations, ResolvedHostSettings, ServiceLookup } from "../container/environment.js"
 import { VERSION } from "../version.js"
 import { closeMatches } from "../schema/suggest.js"
@@ -118,7 +120,7 @@ async function validateWithHostCache(
     configs?: ConfigObject[]
     input?: Record<string, unknown>
     executionDir?: string
-    readText?: (absolutePath: string) => Promise<string>
+    readText?: ScriptReader
   } = {},
 ): Promise<ValidationResult> {
   return (await validateWithHostCacheLayers(services, cache, manifest, extra)).result
@@ -132,7 +134,7 @@ async function validateWithHostCacheLayers(
     configs?: ConfigObject[]
     input?: Record<string, unknown>
     executionDir?: string
-    readText?: (absolutePath: string) => Promise<string>
+    readText?: ScriptReader
   } = {},
 ): Promise<{ result: ValidationResult; blocksDraft: boolean }> {
   const plugins = services.get(PluginAdapter)
@@ -332,8 +334,7 @@ async function loadRetrievePayload(
       const executionDir = dirnameOf(input.path) ?? "."
       const validation = await validateWithHostCache(services, {}, manifest, {
         configs: await storage.listConfigs(),
-        executionDir,
-        readText: (filePath) => storage.readTextFile(filePath),
+        ...scriptAccess(storage, executionDir),
       })
       const item: ExecutionItem = {
         path: input.path,
@@ -343,13 +344,7 @@ async function loadRetrievePayload(
         warnings: executionWarnings(validation.issues),
         updatedAt: stat.updatedAt,
       }
-      if (input.include?.includes("scripts")) {
-        try {
-          item.scripts = await storage.executionFiles.readScripts(executionDir, manifest)
-        } catch (error) {
-          return fromThrown(error)
-        }
-      }
+      if (input.include?.includes("scripts")) await attachScripts(storage, executionDir, manifest, item)
       return ok({ type: "execution", item })
     }
 
@@ -359,8 +354,10 @@ async function loadRetrievePayload(
         const ids = (await storage.listExecutions()).map((row) => row.id)
         return fail("ECP_NOT_FOUND", `Execution ${input.id} was not found.`, { suggestions: closeMatches(input.id, ids) })
       }
+      const executionDir = storage.storedExecutionDir(stored.id)
       const validation = await validateWithHostCache(services, {}, stored.manifest, {
         configs: await storage.listConfigs(),
+        ...scriptAccess(storage, executionDir),
       })
       const item: ExecutionItem = {
         id: stored.id,
@@ -370,9 +367,7 @@ async function loadRetrievePayload(
         warnings: stored.warnings.length > 0 ? stored.warnings : executionWarnings(validation.issues),
         updatedAt: stored.updatedAt,
       }
-      if (input.include?.includes("scripts")) {
-        item.scripts = {}
-      }
+      if (input.include?.includes("scripts")) await attachScripts(storage, executionDir, stored.manifest, item)
       return ok({ type: "execution", item })
     }
 
@@ -580,12 +575,10 @@ async function execute(
 
     const storage = services.get(StorageProvider)
     const configs = await storage.listConfigs()
-    const executionDir = dirnameOf(loaded.ref.path)
     const validation = await validateWithHostCache(services, schemaCache, manifest, {
       configs,
       input: input.mode === "validate" || input.mode === undefined ? input.input : input.input,
-      ...(executionDir ? { executionDir } : {}),
-      readText: (absolutePath) => storage.readTextFile(absolutePath),
+      ...scriptAccess(storage, executionDirOf(storage, loaded.ref)),
     })
     if (validation.issues.some((issue) => issue.severity === "error")) {
       const first = validation.issues.find((issue) => issue.severity === "error")
@@ -672,9 +665,15 @@ async function resumeRun(
   }
   const manifest = await storage.runs.getManifest(runId)
   if (!manifest) return fail("ECP_NOT_FOUND", `Manifest for run ${runId} was not found.`)
+  const ref = {
+    path: detail.execution.path ?? null,
+    id: detail.execution.id,
+    stored: !detail.execution.path && detail.execution.id !== undefined && (await storage.getExecution(detail.execution.id)) !== undefined,
+  }
   const validation = await validateWithHostCache(services, schemaCache, manifest, {
     configs: await storage.listConfigs(),
     input: detail.input,
+    ...scriptAccess(storage, executionDirOf(storage, ref)),
   })
   return startAndAwait(
     services,
@@ -684,7 +683,7 @@ async function resumeRun(
     options,
     live,
     () => runId,
-    { path: null, id: detail.execution.id },
+    ref,
     schemaCache,
     detail.cursor,
     true,
@@ -699,7 +698,7 @@ async function startAndAwait(
   options: OperationsOptions,
   live: Map<string, LiveRun>,
   createRunId: () => string,
-  ref: { path: string | null; id?: string },
+  ref: ExecutionRef,
   schemaCache: { current?: SchemaCache },
   cursor?: RunRecord["cursor"],
   resuming = false,
@@ -754,7 +753,7 @@ async function startAndAwait(
     if (!entry) return undefined
     return assembleCapabilityEntry(entry, documentByPlugin.get(entry.plugin))
   }
-  const executionDir = dirnameOf(ref.path)
+  const access = scriptAccess(storage, executionDirOf(storage, ref))
   const captureOutput =
     options.createCaptureOutput && options.settings
       ? options.createCaptureOutput(services, options.settings)
@@ -765,8 +764,7 @@ async function startAndAwait(
     configs,
     getSecret: secrets ? (key) => secrets.get(key) : undefined,
     getEnv: (name) => process.env[name],
-    readText: (absolutePath) => storage.readTextFile(absolutePath),
-    ...(executionDir ? { executionDir } : {}),
+    ...access,
     maxConcurrency: options.settings?.defaultMaxConcurrency,
     defaultStepTimeoutMs: options.settings?.defaultStepTimeoutMs,
     signal: controller.signal,
@@ -841,7 +839,7 @@ async function loadExecution(
   services: ServiceLookup,
   execution: NonNullable<ExecuteInput["execution"]>,
 ): Promise<
-  | { ok: true; manifest: ExecutionManifest; patch?: import("@executioncontrolprotocol/protocol").PatchOp[]; ref: { path: string | null; id?: string } }
+  | { ok: true; manifest: ExecutionManifest; patch?: import("@executioncontrolprotocol/protocol").PatchOp[]; ref: ExecutionRef }
   | { ok: false; error: OperationError }
 > {
   if (isExecutionLike(execution)) {
@@ -872,7 +870,7 @@ async function loadExecution(
       return fail("ECP_NOT_FOUND", `Execution ${execution.id} was not found.`, { suggestions: closeMatches(execution.id, ids) })
     }
     const patch = "patch" in execution ? execution.patch : undefined
-    return { ok: true, manifest: stored.manifest, patch, ref: { path: null, id: execution.id } }
+    return { ok: true, manifest: stored.manifest, patch, ref: { path: null, id: execution.id, stored: true } }
   }
   return fail("ECP_REQUEST_INVALID", "execution must be a manifest, { id }, { path }, or { id, patch }.")
 }
@@ -916,9 +914,6 @@ async function commit(
     }
     if (input.path !== undefined && !services.get(StorageProvider).executionFiles) {
       return missingPathStorage()
-    }
-    if (input.scripts !== undefined && input.path === undefined) {
-      return fail("ECP_REQUEST_INVALID", "scripts requires a path-addressed execution.")
     }
 
     const storage = services.get(StorageProvider)
@@ -1010,12 +1005,13 @@ async function commitExecution(
     }
   }
 
-  const executionDir = input.path ? (dirnameOf(input.path) ?? ".") : undefined
+  const executionDir = input.path ? (dirnameOf(input.path) ?? ".") : storage.storedExecutionDir(id!)
+  if (input.scripts !== undefined && !executionDir) {
+    return fail("ECP_REQUEST_INVALID", "This host keeps no script files for stored executions.")
+  }
   const validationRun = await validateWithHostCacheLayers(services, schemaCache, manifest, {
     configs: await storage.listConfigs(),
-    ...(executionDir
-      ? { executionDir, readText: (filePath: string) => storage.readTextFile(filePath) }
-      : {}),
+    ...scriptAccess(storage, executionDir, input.scripts),
   })
   const validation = validationRun.result
   const strictErrors = validation.issues.some((issue) => issue.severity === "error")
@@ -1061,6 +1057,7 @@ async function commitExecution(
     create: input.action === "create",
     ifVersion: typeof input.ifVersion === "number" ? input.ifVersion : undefined,
     warnings,
+    ...(input.scripts ? { scripts: input.scripts } : {}),
   })
   const data: CommitData = { type: "execution", id: id!, version, warnings }
   if (input.draft) data.issues = validation.issues
@@ -1240,4 +1237,62 @@ function dirnameOf(filePath: string | null | undefined): string | undefined {
   const index = Math.max(unix, win)
   if (index <= 0) return undefined
   return filePath.slice(0, index)
+}
+
+/** Where a run's manifest came from. `stored` marks an id that names a stored execution (not an inline manifest's own id). */
+interface ExecutionRef {
+  path: string | null
+  id?: string
+  stored?: boolean
+}
+
+/**
+ * The execution folder: the `.ecp.json` directory for a path, the stored execution's folder for an
+ * id, none for an inline manifest.
+ */
+function executionDirOf(storage: StorageProviderService, ref: ExecutionRef): string | undefined {
+  if (ref.path) return dirnameOf(ref.path) ?? "."
+  if (ref.stored && ref.id) return storage.storedExecutionDir(ref.id)
+  return undefined
+}
+
+/**
+ * `executionDir` and a script reader bound to it, for validation and the executor. `overlay` holds
+ * scripts a commit is about to write (relative path → text), read in place of the files on disk.
+ */
+function scriptAccess(
+  storage: StorageProviderService,
+  executionDir: string | undefined,
+  overlay?: Record<string, string>,
+): { executionDir?: string; readText?: ScriptReader } {
+  if (!executionDir) return {}
+  const pending = new Map<string, string>()
+  for (const [key, text] of Object.entries(overlay ?? {})) {
+    const resolved = resolveScriptPath(executionDir, key)
+    if (resolved.ok) pending.set(resolved.absolute, text)
+  }
+  return {
+    executionDir,
+    readText: async (absolutePath) => pending.get(absolutePath) ?? storage.readScriptFile(executionDir, absolutePath),
+  }
+}
+
+/** Fill `scripts` and `scriptErrors` on a retrieved execution. */
+async function attachScripts(
+  storage: StorageProviderService,
+  executionDir: string | undefined,
+  manifest: ExecutionManifest,
+  item: ExecutionItem,
+): Promise<void> {
+  let read: ExecutionScripts = { scripts: {}, errors: {} }
+  if (executionDir) {
+    read = await storage.readScripts(executionDir, manifest)
+  } else {
+    for (const key of scriptKeysOf(manifest)) {
+      const resolved = resolveScriptPath(undefined, key)
+      if (!resolved.ok) read.errors[key] = resolved.message
+    }
+  }
+  item.scripts = read.scripts
+  if (Object.keys(read.errors).length > 0) item.scriptErrors = read.errors
 }

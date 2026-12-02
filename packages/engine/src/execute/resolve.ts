@@ -1,5 +1,8 @@
 import type { ExpressionEngine } from "@executioncontrolprotocol/protocol"
 import { checkScript } from "../validate/expr.js"
+import { readScriptPath, type ScriptReader } from "./script-path.js"
+
+export type { ScriptReader } from "./script-path.js"
 
 /**
  * Failure while resolving a step input.
@@ -27,12 +30,6 @@ export class ResolveError extends Error {
 }
 
 /**
- * Reads a `$script` file. Paths passed here are absolute.
- * @category Environment
- */
-export type ScriptReader = (absolutePath: string) => Promise<string>
-
-/**
  * Read a step-level transform `$script` marker to source text (no UXP `params` prefix).
  * @category Environment
  */
@@ -53,13 +50,9 @@ export async function resolveStepScript(
   const script = value
   let source = typeof script.source === "string" ? script.source : undefined
   if (source === undefined && typeof script.path === "string") {
-    const absolute = resolvePath(executionDir, script.path)
-    if (!absolute || !readText) throw new ResolveError("ECP_SCRIPT_INVALID", `Script file ${script.path} cannot be read.`)
-    try {
-      source = await readText(absolute)
-    } catch {
-      throw new ResolveError("ECP_SCRIPT_INVALID", `Script file ${script.path} was not found.`)
-    }
+    const read = await readScriptPath(script.path, executionDir, readText)
+    if (!read.ok) throw new ResolveError("ECP_SCRIPT_INVALID", read.message)
+    source = read.text
   }
   if (source === undefined) throw new ResolveError("ECP_SCRIPT_INVALID", "Script must set source or path.")
   const version = typeof script.ecmaVersion === "number" ? script.ecmaVersion : 2020
@@ -161,13 +154,9 @@ async function resolveScript(
   const params = isRecord(script.params) ? await resolveValue(script.params, state, expression, readText, executionDir) : {}
   let source = typeof script.source === "string" ? script.source : undefined
   if (source === undefined && typeof script.path === "string") {
-    const absolute = resolvePath(executionDir, script.path)
-    if (!absolute || !readText) throw new ResolveError("ECP_SCRIPT_INVALID", `Script file ${script.path} cannot be read.`)
-    try {
-      source = await readText(absolute)
-    } catch {
-      throw new ResolveError("ECP_SCRIPT_INVALID", `Script file ${script.path} was not found.`)
-    }
+    const read = await readScriptPath(script.path, executionDir, readText)
+    if (!read.ok) throw new ResolveError("ECP_SCRIPT_INVALID", read.message)
+    source = read.text
   }
   if (source === undefined) throw new ResolveError("ECP_SCRIPT_INVALID", "Script must set source or path.")
   const version = typeof script.ecmaVersion === "number" ? script.ecmaVersion : 2020
@@ -187,13 +176,6 @@ function readRef(state: Record<string, unknown>, ref: string): { missing: boolea
     current = next
   }
   return { missing: false, value: current }
-}
-
-function resolvePath(directory: string | undefined, filePath: string): string | undefined {
-  if (filePath.startsWith("/") || filePath.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(filePath)) return filePath
-  if (!directory) return undefined
-  const separator = directory.includes("\\") ? "\\" : "/"
-  return `${directory.replace(/[\\/]$/, "")}${separator}${filePath}`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

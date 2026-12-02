@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   unlinkSync,
   watch as fsWatch,
@@ -13,6 +14,7 @@ import { canonicalJson, sha256Hex, type ServiceContext } from "@executioncontrol
 import type {
   ConfigObject,
   ExecutionManifest,
+  ExecutionScripts,
   StorageChange,
   StorageProvider,
   StoredExecution,
@@ -29,7 +31,8 @@ import {
   SCRIPT_FILE_MAX_BYTES,
   stableStringify,
 } from "./paths.js"
-import { LocalExecutionFiles } from "./execution-files.js"
+import { LocalExecutionFiles, SCRIPTS_MAP_MAX_BYTES } from "./execution-files.js"
+import { readContainedScript, readExecutionScripts, scriptWriteTargets, writeScriptTargets } from "./scripts.js"
 import { LocalRunStore } from "./run-store.js"
 
 /**
@@ -107,13 +110,16 @@ export class LocalStorage implements StorageProvider {
     return rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? -1 : 1))
   }
 
-  /** Create or replace an execution. */
+  /** Create or replace an execution. Scripts go into the execution's folder before the manifest. */
   async putExecution(
     id: string,
     manifest: ExecutionManifest,
-    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[] },
+    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> },
   ): Promise<{ version: number }> {
     const manifestPath = this.paths.executionFile(id)
+    const scriptTargets = opts.scripts
+      ? scriptWriteTargets(this.paths.executionFolder(id), opts.scripts, SCRIPTS_MAP_MAX_BYTES)
+      : []
     return withFileLock(manifestPath, async () => {
       const current = this.readMeta(id)
       if (opts.create && current) {
@@ -140,6 +146,7 @@ export class LocalStorage implements StorageProvider {
         updatedAt: now,
         warnings: opts.warnings ?? [],
       }
+      await writeScriptTargets(scriptTargets)
       await atomicWriteText(manifestPath, stableStringify(stored))
       await atomicWriteText(this.paths.executionMeta(id), stableStringify(meta))
       this.emit({ type: "execution", id, action: "put" })
@@ -147,7 +154,7 @@ export class LocalStorage implements StorageProvider {
     })
   }
 
-  /** Delete an execution at a known version. */
+  /** Delete an execution at a known version, with its folder of script files. */
   async deleteExecution(id: string, ifVersion: number): Promise<void> {
     const manifestPath = this.paths.executionFile(id)
     await withFileLock(manifestPath, async () => {
@@ -158,8 +165,14 @@ export class LocalStorage implements StorageProvider {
       }
       unlinkSync(manifestPath)
       unlinkSync(this.paths.executionMeta(id))
+      rmSync(this.paths.executionFolder(id), { recursive: true, force: true })
       this.emit({ type: "execution", id, action: "delete" })
     })
+  }
+
+  /** `store/executions/<id>/`: the stored execution's folder for script files. */
+  storedExecutionDir(id: string): string {
+    return this.paths.executionFolder(id)
   }
 
   /** Load one config. */
@@ -227,9 +240,14 @@ export class LocalStorage implements StorageProvider {
     return this.readLimited(absolutePath, EXECUTION_FILE_MAX_BYTES, "execution")
   }
 
-  /** Read a `$script` file with the 1 MB limit. */
-  async readTextFile(absolutePath: string): Promise<string> {
-    return this.readLimited(absolutePath, SCRIPT_FILE_MAX_BYTES, "script")
+  /** Read a script file inside `executionDir` with the 1 MB limit. */
+  async readScriptFile(executionDir: string, absolutePath: string): Promise<string> {
+    return readContainedScript(executionDir, absolutePath, SCRIPT_FILE_MAX_BYTES)
+  }
+
+  /** Read every script a manifest references, reporting failures per path. */
+  async readScripts(executionDir: string, manifest: ExecutionManifest): Promise<ExecutionScripts> {
+    return readExecutionScripts(executionDir, manifest, SCRIPTS_MAP_MAX_BYTES)
   }
 
   /** Subscribe to store changes. */
