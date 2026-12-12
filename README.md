@@ -26,7 +26,7 @@ ecp execute path/to/echo.ecp.json --json
 # Agents: MCP relay (exactly three tools: retrieve, execute, commit)
 ecp mcp start
 
-# Visual App (graph, validation, runs)
+# Visual App: edit the graph (autosave, undo), validate, run, replay, commit
 ecp app path/to/echo.ecp.json
 ```
 
@@ -37,8 +37,12 @@ references; set values with `ecp config secrets set`.
 ```bash
 ecp retrieve --type capability --query echo --json
 ecp execute fixtures/manifests/runs/echo.ecp.json --json
-ecp commit --type execution --action create --object @my.ecp.json --json
+ecp commit --type execution --action create --path my.ecp.json --json
 ```
+
+An `.ecp.json` file is a working copy: `ecp execute <file>` runs it as it is, and `ecp commit --path`
+saves it, with every script it references, into the host's storage under an id the host assigns
+(`data.id`). `commit` never writes the file. Script paths must stay inside the execution's folder.
 
 `--json` prints `{ ok: true, data }` or
 `{ ok: false, error: { code, message, path, suggestions } }`.
