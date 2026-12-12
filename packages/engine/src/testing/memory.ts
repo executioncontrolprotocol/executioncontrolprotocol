@@ -112,7 +112,13 @@ export class MemoryStorage implements StorageProvider {
   async putExecution(
     id: string,
     manifest: ExecutionManifest,
-    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> },
+    opts: {
+      ifVersion?: number
+      create?: boolean
+      warnings?: ValidationIssue[]
+      scripts?: Record<string, string>
+      replaceScripts?: boolean
+    },
   ): Promise<{ version: number }> {
     if (opts.scripts && Object.keys(opts.scripts).length > 0) {
       throw Object.assign(new Error("ECP_REQUEST_INVALID: This host keeps no script files for stored executions."), {
@@ -214,6 +220,11 @@ export class MemoryStorage implements StorageProvider {
 
   /** Stored executions have no folder in memory. */
   storedExecutionDir(_id: string): string | undefined {
+    return undefined
+  }
+
+  /** Stored executions have no manifest file in memory. */
+  storedExecutionFile(_id: string): string | undefined {
     return undefined
   }
 

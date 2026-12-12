@@ -13,6 +13,8 @@ const ALLOWED = new Set([
   "POST /v1/execute",
   "POST /v1/commit",
   "GET /v1/watch",
+  "GET /v1/working-copy",
+  "PUT /v1/working-copy",
 ])
 
 function isAllowedArtifact(pathname: string, method: string): boolean {
@@ -37,7 +39,7 @@ test.describe("App host API allowlist", () => {
     await harness.stop()
   })
 
-  test("only operations, watch, and artifacts hit /v1/", async ({ page }) => {
+  test("only operations, watch, working copies, and artifacts hit /v1/", async ({ page }) => {
     const seen: Array<{ key: string; body?: string }> = []
     page.on("request", (request) => {
       const row = recordOf(request)
@@ -65,9 +67,9 @@ test.describe("App host API allowlist", () => {
         ],
       },
     })
-    expect(put.ok).toBe(true)
+    if (!put.ok) throw new Error("create")
 
-    await page.goto(appUrl(harness.baseUrl, harness.token, { id: "allowlist-id", dir: harness.workDir }))
+    await page.goto(appUrl(harness.baseUrl, harness.token, { id: put.data.id!, dir: harness.workDir }))
     await expect(page.getByTestId("workspace")).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId("workspace")).toHaveAttribute("data-version", /.+/, { timeout: 20_000 })
 
@@ -131,7 +133,7 @@ test.describe("App host API allowlist", () => {
     await expect(page.getByTestId("run-history-item").first()).toBeVisible({ timeout: 15_000 })
 
     for (const row of seen) {
-      const match = /^(GET|POST) (\/v1\/.+)$/.exec(row.key)
+      const match = /^(GET|POST|PUT) (\/v1\/.+)$/.exec(row.key)
       if (!match) continue
       const method = match[1]!
       const pathname = match[2]!
@@ -142,13 +144,14 @@ test.describe("App host API allowlist", () => {
     const keys = seen.map((row) => row.key)
     expect(keys.some((k) => k === "POST /v1/retrieve")).toBe(true)
     expect(keys.some((k) => k === "POST /v1/execute")).toBe(true)
-    expect(keys.filter((k) => k === "POST /v1/commit").length).toBeGreaterThan(0)
     expect(keys.some((k) => k === "GET /v1/watch")).toBe(true)
-    const commitBodies = seen
-      .filter((row) => row.key === "POST /v1/commit")
-      .map((row) => row.body ?? "")
-    expect(commitBodies.some((body) => body.includes('"draft":true'))).toBe(true)
-    expect(commitBodies.some((body) => body.includes('"scripts"'))).toBe(true)
+    expect(keys.some((k) => k === "GET /v1/working-copy")).toBe(true)
+    // Edits to files go to the working copy; commit never writes a file.
+    const writeBodies = seen.filter((row) => row.key === "PUT /v1/working-copy").map((row) => row.body ?? "")
+    expect(writeBodies.some((body) => body.includes('"draft":true'))).toBe(true)
+    expect(writeBodies.some((body) => body.includes('"scripts"'))).toBe(true)
+    const commitBodies = seen.filter((row) => row.key === "POST /v1/commit").map((row) => row.body ?? "")
+    expect(commitBodies.every((body) => !body.includes('"path"'))).toBe(true)
   })
 })
 

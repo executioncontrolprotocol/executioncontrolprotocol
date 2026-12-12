@@ -205,7 +205,6 @@ describe("HttpApiEndpoint", () => {
       client.commit({
         type: "execution",
         action: "create",
-        id: "c1",
         object: {
           schema: "@executioncontrolprotocol.execution",
           version: "2.0",

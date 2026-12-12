@@ -5,7 +5,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import { createLocalHost, generateHostToken, type LocalHost } from "../src/index.js"
-import { onPathWatchReadyForTests, watchExecutionPath } from "../src/http/path-watch.js"
+import { onPathWatchReadyForTests, watchExecutionFiles } from "../src/http/path-watch.js"
 
 const pluginTestRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -43,7 +43,7 @@ describe("path watch", () => {
     onPathWatchReadyForTests(() => {
       watchReady = true
     })
-    const stop = watchExecutionPath(execPath, (event) => {
+    const stop = watchExecutionFiles(execPath, path.dirname(execPath), (event) => {
       events.push(event.path)
     })
 
@@ -90,7 +90,7 @@ describe("path watch", () => {
     onPathWatchReadyForTests(() => {
       scriptWatchReady = true
     })
-    const stop = watchExecutionPath(execPath, (event) => {
+    const stop = watchExecutionFiles(execPath, path.dirname(execPath), (event) => {
       events.push(event.path)
     })
 
@@ -143,7 +143,7 @@ describe("path watch", () => {
     onPathWatchReadyForTests(() => {
       ready = true
     })
-    const stop = watchExecutionPath(execPath, (event) => {
+    const stop = watchExecutionFiles(execPath, path.dirname(execPath), (event) => {
       events.push(event.path)
     })
     await expect.poll(() => ready, { timeout: 3_000 }).toBe(true)
@@ -265,7 +265,7 @@ describe("path watch", () => {
   }, 15_000)
 
   it("rejects watching a non-ecp execution path", () => {
-    expect(() => watchExecutionPath("/tmp/not-json.txt", () => undefined)).toThrow(/ecp\.json/)
+    expect(() => watchExecutionFiles("/tmp/not-json.txt", path.dirname("/tmp/not-json.txt"), () => undefined)).toThrow(/ecp\.json/)
   })
 
   it("notifies test hooks when the watcher attaches", async () => {
@@ -274,7 +274,7 @@ describe("path watch", () => {
     writeFileSync(execPath, `${JSON.stringify(smallest, null, 2)}\n`)
     await new Promise<void>((resolve) => {
       onPathWatchReadyForTests(() => resolve())
-      const stop = watchExecutionPath(execPath, () => undefined)
+      const stop = watchExecutionFiles(execPath, path.dirname(execPath), () => undefined)
       setTimeout(() => {
         stop()
         resolve()
@@ -288,7 +288,7 @@ describe("path watch", () => {
     const execPath = path.join(dir, "bad.ecp.json")
     writeFileSync(execPath, "{ not-json")
     expect(() => {
-      const stop = watchExecutionPath(execPath, () => undefined)
+      const stop = watchExecutionFiles(execPath, path.dirname(execPath), () => undefined)
       stop()
     }).not.toThrow()
   })
@@ -298,7 +298,7 @@ describe("path watch", () => {
     const execPath = path.join(dir, "stop.ecp.json")
     writeFileSync(execPath, `${JSON.stringify(smallest, null, 2)}\n`)
     let calls = 0
-    const stop = watchExecutionPath(execPath, () => {
+    const stop = watchExecutionFiles(execPath, path.dirname(execPath), () => {
       calls += 1
     })
     stop()

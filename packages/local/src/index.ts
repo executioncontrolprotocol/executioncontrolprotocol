@@ -39,6 +39,7 @@ export {
 } from "./storage/execution-files.js"
 export {
   readContainedScript,
+  pruneScriptFolder,
   readExecutionScripts,
   scriptPathEntriesOf,
   scriptPathsOf,

@@ -264,10 +264,27 @@ test.describe("A8 App", () => {
         ],
       },
     })
-    expect(put.ok).toBe(true)
+    if (!put.ok) throw new Error("create")
 
-    await page.goto(appUrl(harness.baseUrl, harness.token, { id: "saved-demo", dir: harness.workDir }))
+    await page.goto(appUrl(harness.baseUrl, harness.token, { id: put.data.id!, dir: harness.workDir }))
     await expect(page.getByTestId("workspace")).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId("workspace-title")).toContainText("Saved")
+  })
+
+  test("Commit saves a working copy as a new stored execution and leaves the file alone", async ({ page }) => {
+    const before = readFileSync(harness.demoPath, "utf8")
+    await page.goto(appUrl(harness.baseUrl, harness.token, { open: harness.demoPath, dir: harness.workDir }))
+    await expect(page.getByTestId("workspace")).toHaveAttribute("data-version", /.+/, { timeout: 20_000 })
+    await page.getByTestId("workspace-commit").click()
+    const result = page.getByTestId("workspace-commit-result")
+    await expect(result).toContainText("Committed as ", { timeout: 15_000 })
+    const id = (await result.textContent())!.replace("Committed as ", "").trim()
+    const stored = await harness.host.operations.retrieve({ type: "execution", id })
+    expect(stored.ok).toBe(true)
+    expect(readFileSync(harness.demoPath, "utf8")).toBe(before)
+
+    await page.goto(appUrl(harness.baseUrl, harness.token, { id, dir: harness.workDir }))
+    await expect(page.getByTestId("workspace")).toHaveAttribute("data-source", "id", { timeout: 15_000 })
+    await expect(page.getByTestId("workspace-commit")).toHaveCount(0)
   })
 })

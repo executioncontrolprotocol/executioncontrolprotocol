@@ -40,10 +40,8 @@ export type RetrieveType = "capability" | "execution" | "config" | "run" | "plug
 export interface RetrieveInput {
   /** What to read. */
   type: RetrieveType
-  /** Exactly one item, full detail. */
+  /** Exactly one item, full detail. Executions: a stored id (working copies are not retrieved). */
   id?: string
-  /** Absolute path to an execution file on path-capable hosts. */
-  path?: string
   /** Case-insensitive search. Capabilities, executions and configs only. */
   query?: string
   /** List filters. */
@@ -56,7 +54,7 @@ export interface RetrieveInput {
     status?: RunStatus
     /** Client request id. */
     clientRequestId?: string
-    /** List `*.ecp.json` under this directory (execution list only). */
+    /** List working copies (`*.ecp.json`) under this directory, as `{ path }` (execution list only). */
     dir?: string
   }
   /** Extra sections for a run or execution. */
@@ -188,35 +186,42 @@ export interface CommitInput {
   type: CommitType
   /** What to do. */
   action: CommitAction
-  /** Required for update and delete. For create, taken from the object when absent. */
+  /**
+   * The stored record for update and delete. Executions never take an id on create: storage assigns
+   * one and returns it. Configs keep their id in the object.
+   */
   id?: string
   /** Full object for create, or a full replacement for update. */
   object?: unknown
   /** JSON Patch for update. Mutually exclusive with `object`. */
   patch?: PatchOp[]
-  /** Required for update and delete. Integer for stored ids; opaque string for paths. */
-  ifVersion?: number | string
-  /** Absolute path to an execution file on path-capable hosts (update/delete only). */
+  /** Required for update and delete: the stored version being replaced. */
+  ifVersion?: number
+  /**
+   * Execution only: a working copy (`.ecp.json`) to read and save, with every script it references.
+   * Never written. Exclusive with `object`, `patch` and `scripts`.
+   */
   path?: string
   /** Store despite L2/L3 validation errors when L1 passes (execution create/update only). */
   draft?: boolean
   /**
-   * Relative script paths to write into the execution folder (execution create/update only): beside
-   * the `.ecp.json` for a path, or the stored execution's own folder for an id.
+   * Relative script paths to write into the stored execution's folder, with `object` or `patch`
+   * (execution create/update only), for callers that cannot share files with the host.
    */
   scripts?: Record<string, string>
 }
 
 /**
- * Single execution from `retrieve` by id or path.
+ * One execution: a stored execution from `retrieve` (`id`, numeric `version`), or a working copy
+ * from the App's working-copy route (`path`, opaque string `version`).
  * @category Operations
  */
 export interface ExecutionItem {
   /** Stored execution id. */
   id?: string
-  /** File path when addressed by path. */
+  /** Working-copy file path. */
   path?: string
-  /** Numeric version for stored ids; opaque string for paths. */
+  /** Numeric for a stored execution; opaque string for a working copy. */
   version: number | string
   /** Parsed manifest. */
   manifest: ExecutionManifest
@@ -248,9 +253,50 @@ export interface CommitData {
   /** Object id when stored by id. */
   id?: string
   /** New version, or null after delete. */
-  version: number | string | null
+  version: number | null
   /** Warnings stored with the object. */
   warnings?: ValidationIssue[]
   /** Validation issues when `draft: true` was used. */
+  issues?: ValidationIssue[]
+}
+
+/**
+ * Read a working copy (App working-copy route, not an operation).
+ * @category Operations
+ */
+export interface WorkingCopyReadInput {
+  /** Absolute path of the `.ecp.json`. */
+  path: string
+  /** `scripts` adds the referenced script files. */
+  include?: Array<"scripts">
+}
+
+/**
+ * Write a working copy (App working-copy route, not an operation).
+ * @category Operations
+ */
+export interface WorkingCopyWriteInput {
+  /** Absolute path of an existing `.ecp.json`. */
+  path: string
+  /** Opaque version the edit was made against. */
+  ifVersion: string
+  /** Full manifest to write. */
+  manifest: ExecutionManifest
+  /** Referenced script files to write (relative path → text), under the script folder rule. */
+  scripts?: Record<string, string>
+  /** Write despite L2/L3 errors when the base structure passes. */
+  draft?: boolean
+}
+
+/**
+ * Result of a working-copy write.
+ * @category Operations
+ */
+export interface WorkingCopyWriteData {
+  /** New opaque version. */
+  version: string
+  /** Warning-severity issues. */
+  warnings: ValidationIssue[]
+  /** Validation issues when `draft` was used. */
   issues?: ValidationIssue[]
 }

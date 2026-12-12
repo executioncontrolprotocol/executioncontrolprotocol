@@ -231,7 +231,6 @@ describe("host integration acceptance", () => {
     const create = await host.operations.commit({
       type: "execution",
       action: "create",
-      id: "patch-me",
       object: {
         schema: "@executioncontrolprotocol.execution",
         version: "2.0",
@@ -248,11 +247,12 @@ describe("host integration acceptance", () => {
     })
     expect(create.ok).toBe(true)
     if (!create.ok) return
+    const patchId = create.data.id!
 
     const update = await host.operations.commit({
       type: "execution",
       action: "update",
-      id: "patch-me",
+      id: patchId,
       ifVersion: 1,
       patch: [{ op: "replace", path: "/steps/0/input/value", value: "v2" }],
     })
@@ -262,7 +262,7 @@ describe("host integration acceptance", () => {
     const conflict = await host.operations.commit({
       type: "execution",
       action: "update",
-      id: "patch-me",
+      id: patchId,
       ifVersion: 1,
       object: {
         schema: "@executioncontrolprotocol.execution",
@@ -282,14 +282,14 @@ describe("host integration acceptance", () => {
 
     const run = await host.operations.execute({
       execution: {
-        id: "patch-me",
+        id: patchId,
         patch: [{ op: "replace", path: "/steps/0/input/value", value: "ephemeral" }],
       },
     })
     expect(run.ok).toBe(true)
     if (run.ok) expect(run.data.result).toMatchObject({ out: { echo: "ephemeral" } })
 
-    const stored = await host.operations.retrieve({ type: "execution", id: "patch-me" })
+    const stored = await host.operations.retrieve({ type: "execution", id: patchId })
     expect(stored.ok).toBe(true)
     if (stored.ok && stored.data.type === "execution" && "item" in stored.data) {
       const item = stored.data.item as { manifest: ExecutionManifest; version: number }

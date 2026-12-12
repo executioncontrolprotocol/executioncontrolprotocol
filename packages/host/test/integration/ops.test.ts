@@ -22,7 +22,6 @@ describe("host integration operations", () => {
     const create = await host.operations.commit({
       type: "execution",
       action: "create",
-      id: "ops-demo",
       object: {
         schema: "@executioncontrolprotocol.execution",
         version: "2.0",
@@ -37,9 +36,11 @@ describe("host integration operations", () => {
       },
     })
     expect(create.ok).toBe(true)
+    if (!create.ok) return
+    const opsId = create.data.id!
 
     const started = await host.operations.execute({
-      execution: { id: "ops-demo" },
+      execution: { id: opsId },
       wait: false,
     })
     expect(started.ok).toBe(true)

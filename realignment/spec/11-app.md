@@ -8,26 +8,28 @@ views, runs and edits executions on the canvas. The JSON view stays read-only.
 - **Path is the default.** `ecp app [path]` opens `/app/#token=<token>&open=<absolute path>`; with no
   argument it opens `&dir=<cwd>`, which lists the `*.ecp.json` files under the CLI's working
   directory (depth 3, max 200) to pick from. `ecp app --id <id>` opens a saved execution.
-- **Hot reload is always on** for path-opened executions: the App subscribes to
-  `GET /v1/watch` with the `{ path }` or `{ id }` it opened; the host reports changes to that
-  execution and to every script file it references (`script.path` on steps and `if`,
-  `$script.path`); there is no toggle. Saved executions (by id) reload on storage changes the same
-  way; their scripts change through `commit`, which is a storage change. The App reads the token
+- **Two kinds of execution.** A path opens a **working copy**: the App reads and writes the file
+  live through `/v1/working-copy` (09), and a **Commit** button saves it into storage with
+  `commit { action: "create", path }`, showing the new id. An id opens a **stored execution**:
+  read with `retrieve { id }`, every edit saved with `commit { action: "update", id }`.
+- **Hot reload is always on**: the App subscribes to `GET /v1/watch` with the `{ path }` or
+  `{ id }` it opened; one watcher follows the manifest and every script file it references
+  (`script.path` on steps and `if`, `$script.path`), so edits made outside the App, by an editor
+  or an LLM, show up live; there is no toggle. The App reads the token
   from the fragment, keeps it in `sessionStorage`, removes the fragment from the URL
   (`history.replaceState`), and sends `Authorization: Bearer` on every API call.
 - The home view (no `open`) lists executions via `retrieve { type: "execution", filter: { dir } }`
   when `dir` is given, saved executions (`retrieve { type: "execution" }`), recent runs
-  (`retrieve { type: "run" }`), and a field to open any path via `retrieve { type: "execution",
-  path }`.
+  (`retrieve { type: "run" }`), and a field to open any path as a working copy.
 
 ## Views
 
 | View | Content | Data |
 | --- | --- | --- |
-| Graph | React Flow canvas: steps and one control node per `if` / `loop` / `parallel`; each node has a **FLOW** section (`do` in, `then` / `else` / `each` / `path N` out) and a **DATA** section (typed ports). Flow lines are derived from the manifest tree (never stored) and drawn between flow ports (`ecp-flow` edges); data branches (`ecp-data` edges) are drawn for `$ref` / `$state` only; `manifest.detached` nodes sit off the main chain with a **disconnected** badge | `retrieve { type: "execution", id or path }` |
-| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. Every script the node references is shown, inline or from its file (`retrieve include: ["scripts"]`, by path or id); an unreadable file shows its `scriptErrors` reason in place. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
+| Graph | React Flow canvas: steps and one control node per `if` / `loop` / `parallel`; each node has a **FLOW** section (`do` in, `then` / `else` / `each` / `path N` out) and a **DATA** section (typed ports). Flow lines are derived from the manifest tree (never stored) and drawn between flow ports (`ecp-flow` edges); data branches (`ecp-data` edges) are drawn for `$ref` / `$state` only; `manifest.detached` nodes sit off the main chain with a **disconnected** badge | `retrieve { type: "execution", id }`, or `GET /v1/working-copy` for a path |
+| Node panel | Selected step: capability summary, bindings, schemas, transform code. Selected control node: one panel with Kind, Label, Inputs, and per-kind options; id read-only. Every script the node references is shown, inline or from its file (`include=scripts` on the working copy, `retrieve include: ["scripts"]` for an id); an unreadable file shows its `scriptErrors` reason in place. Disabled during live run or replay | `retrieve { type: "capability", id }`, execution `retrieve` / `commit` |
 | Add-node menu | **Core** group first (control node and `contract: "step"` + `code: "script"` capabilities), then plugin groups | `retrieve { type: "capability" }` |
-| Edge panel | Selected branch: source node and port, target node and port, and a **Delete** button that removes the `$ref` (the input becomes unbound; validation reports it when required). Nothing else is editable here. Autosave via `commit { type: "execution", action: "update", id \| path, ifVersion, draft: true }` | execution `commit` |
+| Edge panel | Selected branch: source node and port, target node and port, and a **Delete** button that removes the `$ref` (the input becomes unbound; validation reports it when required). Nothing else is editable here. Autosave via `PUT /v1/working-copy` for a path, `commit { type: "execution", action: "update", id, ifVersion, draft: true }` for an id | `PUT /v1/working-copy`, execution `commit` |
 | Validation | Issues list (code, message, path, suggestions); clicking an issue selects the node; nodes with errors get an error badge | `issues` from execution `retrieve` and draft `commit`; `execute { mode: "validate" }` |
 | Run | Input form from `execution.accepts`; live step status; `if.select` dims the untaken side (its nodes and its `ecp-flow` lines, up to and including the line into the join); loop overlays: `round N` on the control node (`loop.round`); forEach: `loop.start` / `loop.item.*` / `loop.end`; result JSON; errors with issues | `execute { wait: false }` then `/v1/watch?runId=` |
 | Runs | Run history for this execution; selecting a run replays its statuses on the graph and shows step inputs/outputs (redacted) | `retrieve { type: "run", filter: { executionId }, include: ["steps"] }` |
@@ -38,23 +40,29 @@ views, runs and edits executions on the canvas. The JSON view stays read-only.
 The App calls only these host routes (09):
 
 - `POST /v1/retrieve`, `POST /v1/execute`, `POST /v1/commit`.
-- `GET /v1/watch` with the same `{ id }` or `{ path }` address as `retrieve`, plus the existing
-  `types` and `runId` query parameters. For a path, the host streams a change event whenever the
-  execution file **or any script file it references** (step and `if` `script.path`,
-  `$script.path`, inside the execution folder) changes (`fs.watch`, 100 ms debounce, 2 s
-  poll fallback); the set of watched script files is recomputed after each reload.
+- `GET /v1/watch` with `{ id }` or `{ path }`, plus the existing `types` and `runId` query
+  parameters. The host streams a change event whenever the manifest file **or any script file it
+  references** (step and `if` `script.path`, `$script.path`, inside the execution folder)
+  changes (`fs.watch`, 100 ms debounce, 2 s poll fallback); the set of watched script files is
+  recomputed after each reload.
+- `GET` and `PUT /v1/working-copy` for path-opened executions (09).
 - `GET /v1/runs/:runId/artifacts/:name` (artifact names, not filesystem paths). Names must pass
   `assertSafeArtifactName`; unknown or invalid names return `ECP_NOT_FOUND`. The run output
   panel loads `image/*` captures inline when `sizeBytes` is at most 8 MiB; other types are
   download links.
 
-There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
+There is no `GET` or `PUT /v1/file` and no `GET /v1/files`; the working-copy route touches only
+the open `.ecp.json` and the scripts it references.
 
-- Open an execution with `retrieve { type: "execution", path }` or `{ id }`.
+- Open a working copy with `GET /v1/working-copy?path=`, a stored execution with
+  `retrieve { type: "execution", id }`.
 - The home directory list is `retrieve { type: "execution", filter: { dir } }`. Stored
   executions are `retrieve { type: "execution" }` or `{ query }`.
-- Save with `commit { type: "execution", action: "update", path | id, object, ifVersion, draft: true }`.
-- Script files travel with the execution: `include: ["scripts"]` on `retrieve`, `scripts` on `commit`.
+- Save a working copy with `PUT /v1/working-copy`; save a stored execution with
+  `commit { type: "execution", action: "update", id, object, ifVersion, draft: true }`; commit a
+  working copy into storage with `commit { type: "execution", action: "create", path }`.
+- Script files travel with the execution: `include=scripts` / `scripts` on the working copy,
+  `include: ["scripts"]` on `retrieve` and `scripts` on `commit` for a stored id.
 
 ## Behaviour
 
@@ -167,8 +175,10 @@ There is no `GET` or `PUT /v1/file` and no `GET /v1/files`.
   status mapping; input form generation from `accepts`.
 - Playwright (against a real host started in a temp `ECP_HOME` with `plugin-test` linked):
   open by path and from the `dir` list; validation issues render and select nodes; an external file
-  change updates the App within 1 s; editing a script commits `scripts` and re-validates (by path,
-  and by id into the stored execution's folder); a file that fails to parse keeps the last good graph and `ECP_EXECUTION_LOAD`, then recovers; run
+  change updates the App within 1 s; editing a script saves `scripts` and re-validates (into the
+  working copy's folder by path, into the stored execution's folder by id); **Commit** on a working
+  copy creates a stored execution and leaves the file untouched; a file that fails to parse keeps
+  the last good graph and `ECP_EXECUTION_LOAD`, then recovers; run
   statuses and result; runs list replays; unauthorised access. Menus (pane, edge, node, control node); every pattern example draws exactly its derived flow lines
   and data branches; the if / else pattern with its join (screenshot); connect including a
   refused incompatible drop and a branch to an `if` input; Delete of a branch or control node; wrap a

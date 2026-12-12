@@ -35,6 +35,7 @@ import { NodePanel } from "./NodePanel.js"
 import { RunsView } from "./RunsView.js"
 import { RunView } from "./RunView.js"
 import { ValidationView } from "./ValidationView.js"
+import { CommitWorkingCopy } from "./CommitWorkingCopy.js"
 import { CapabilityMenu, type CapabilityMenuRequest } from "./CapabilityMenu.js"
 import { usePanelWidth } from "../hooks/usePanelWidth.js"
 import { usePositionOverrides } from "../hooks/usePositionOverrides.js"
@@ -428,6 +429,7 @@ export function Workspace({ client, source, onUnauthorized }: WorkspaceProps) {
         >
           {saveStatusLabel}
         </span>
+        {source.kind === "path" ? <CommitWorkingCopy client={client} path={source.path} /> : null}
       </div>
 
       {doc.loadError ? (

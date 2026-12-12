@@ -45,8 +45,6 @@ describe("A7 commit versioning and execute id+patch", () => {
         "execution",
         "--action",
         "create",
-        "--id",
-        "patch-me",
         "--object",
         `@${objectPath}`,
         "--json",
@@ -54,6 +52,7 @@ describe("A7 commit versioning and execute id+patch", () => {
       { env },
     )
     expect(create.code).toBe(0)
+    const patchId = parseJsonStdout<{ data: { id: string } }>(create.stdout).data.id
 
     const patchPath = path.join(home, "patch.json")
     writeFileSync(
@@ -68,7 +67,7 @@ describe("A7 commit versioning and execute id+patch", () => {
         "--action",
         "update",
         "--id",
-        "patch-me",
+        patchId,
         "--if-version",
         "1",
         "--patch",
@@ -90,7 +89,7 @@ describe("A7 commit versioning and execute id+patch", () => {
         "--action",
         "update",
         "--id",
-        "patch-me",
+        patchId,
         "--if-version",
         "1",
         "--object",
@@ -108,7 +107,7 @@ describe("A7 commit versioning and execute id+patch", () => {
     cleanups.push(session.close)
     const ephemeral = await callTool(session.client, "execute", {
       execution: {
-        id: "patch-me",
+        id: patchId,
         patch: [{ op: "replace", path: "/steps/0/input/value", value: "ephemeral" }],
       },
     })
@@ -117,7 +116,7 @@ describe("A7 commit versioning and execute id+patch", () => {
       "ephemeral",
     )
 
-    const stored = await callTool(session.client, "retrieve", { type: "execution", id: "patch-me" })
+    const stored = await callTool(session.client, "retrieve", { type: "execution", id: patchId })
     expect(stored.isError).toBeUndefined()
     const item = (stored.structuredContent as { item?: { version?: number; manifest?: { steps: Array<{ input?: { value?: string } }> } } })
       .item

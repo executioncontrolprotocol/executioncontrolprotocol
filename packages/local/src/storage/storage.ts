@@ -32,7 +32,13 @@ import {
   stableStringify,
 } from "./paths.js"
 import { LocalExecutionFiles, SCRIPTS_MAP_MAX_BYTES } from "./execution-files.js"
-import { readContainedScript, readExecutionScripts, scriptWriteTargets, writeScriptTargets } from "./scripts.js"
+import {
+  pruneScriptFolder,
+  readContainedScript,
+  readExecutionScripts,
+  scriptWriteTargets,
+  writeScriptTargets,
+} from "./scripts.js"
 import { LocalRunStore } from "./run-store.js"
 
 /**
@@ -114,7 +120,13 @@ export class LocalStorage implements StorageProvider {
   async putExecution(
     id: string,
     manifest: ExecutionManifest,
-    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> },
+    opts: {
+      ifVersion?: number
+      create?: boolean
+      warnings?: ValidationIssue[]
+      scripts?: Record<string, string>
+      replaceScripts?: boolean
+    },
   ): Promise<{ version: number }> {
     const manifestPath = this.paths.executionFile(id)
     const scriptTargets = opts.scripts
@@ -147,6 +159,9 @@ export class LocalStorage implements StorageProvider {
         warnings: opts.warnings ?? [],
       }
       await writeScriptTargets(scriptTargets)
+      if (opts.replaceScripts) {
+        pruneScriptFolder(this.paths.executionFolder(id), new Set(scriptTargets.map((target) => target.absolute)))
+      }
       await atomicWriteText(manifestPath, stableStringify(stored))
       await atomicWriteText(this.paths.executionMeta(id), stableStringify(meta))
       this.emit({ type: "execution", id, action: "put" })
@@ -173,6 +188,11 @@ export class LocalStorage implements StorageProvider {
   /** `store/executions/<id>/`: the stored execution's folder for script files. */
   storedExecutionDir(id: string): string {
     return this.paths.executionFolder(id)
+  }
+
+  /** `store/executions/<id>.ecp.json`: the stored manifest. */
+  storedExecutionFile(id: string): string {
+    return this.paths.executionFile(id)
   }
 
   /** Load one config. */

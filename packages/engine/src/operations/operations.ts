@@ -18,8 +18,12 @@ import type {
   RetrieveInput,
   RunRecord,
   StorageProvider as StorageProviderService,
+  StoredExecution,
   ValidationIssue,
   ValidationResult,
+  WorkingCopyReadInput,
+  WorkingCopyWriteData,
+  WorkingCopyWriteInput,
 } from "@executioncontrolprotocol/protocol"
 import {
   EditorSchemaFiles,
@@ -160,10 +164,12 @@ function executionWarnings(issues: ValidationIssue[]): ValidationIssue[] {
   return issues.filter((issue) => issue.severity === "warning")
 }
 
-function missingPathStorage(): OperationResponse<never> {
+/** Folder name used to validate a create before storage assigns the id (never written). */
+const NEW_EXECUTION_PLACEHOLDER = ".new-execution"
+
+function missingPathStorage(): { ok: false; error: OperationError } {
   return fail("ECP_REQUEST_INVALID", "This host has no path-addressed executions.")
 }
-
 
 /**
  * Assemble a full {@link CapabilityEntry} from a light row and a schema document.
@@ -195,11 +201,11 @@ async function retrieve(
     if (input.id !== undefined && input.query !== undefined) {
       return fail("ECP_REQUEST_INVALID", "Pass id or query, not both.")
     }
-    if (input.id !== undefined && input.path !== undefined) {
-      return fail("ECP_REQUEST_INVALID", "Pass id or path, not both.")
-    }
-    if (input.path !== undefined && input.query !== undefined) {
-      return fail("ECP_REQUEST_INVALID", "Pass path or query, not both.")
+    if ((input as { path?: unknown }).path !== undefined) {
+      return fail(
+        "ECP_REQUEST_INVALID",
+        "retrieve reads stored executions by id. Run a working copy with execute { path }, or save it with commit { path }.",
+      )
     }
     const limit = clampLimit(input.limit)
     const payload = await loadRetrievePayload(services, input, limit)
@@ -301,8 +307,8 @@ async function loadRetrievePayload(
   if (input.type === "execution") {
     const dir = input.filter?.dir
     if (dir !== undefined) {
-      if (input.id || input.path || input.query) {
-        return fail("ECP_REQUEST_INVALID", "filter.dir cannot be combined with id, path, or query.")
+      if (input.id || input.query) {
+        return fail("ECP_REQUEST_INVALID", "filter.dir cannot be combined with id or query.")
       }
       if (input.include?.includes("scripts")) {
         return fail("ECP_REQUEST_INVALID", "include scripts applies only when retrieving one execution.")
@@ -310,42 +316,11 @@ async function loadRetrievePayload(
       if (!storage.executionFiles) return missingPathStorage()
       const rows = await storage.executionFiles.list(dir)
       const sorted = [...rows].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-      return ok({ type: "execution", items: sorted.slice(0, limit), total: sorted.length })
-    }
-
-    if (input.path) {
-      if (!storage.executionFiles) return missingPathStorage()
-      if (!input.path.endsWith(".ecp.json")) {
-        return fail("ECP_REQUEST_INVALID", "Execution paths must end with .ecp.json.")
-      }
-      let stat: { text: string; version: string; updatedAt: string }
-      try {
-        stat = await storage.executionFiles.stat(input.path)
-      } catch (error) {
-        return fromThrown(error)
-      }
-      const loaded = loadExecutionText(stat.text)
-      if (loaded.issues.length > 0) {
-        return fail("ECP_EXECUTION_LOAD", loaded.issues[0]?.message ?? "Execution text is not JSON.", {
-          issues: loaded.issues,
-        })
-      }
-      const manifest = loaded.manifest as ExecutionManifest
-      const executionDir = dirnameOf(input.path) ?? "."
-      const validation = await validateWithHostCache(services, {}, manifest, {
-        configs: await storage.listConfigs(),
-        ...scriptAccess(storage, executionDir),
+      return ok({
+        type: "execution",
+        items: sorted.slice(0, limit).map((row) => ({ path: row.path })),
+        total: sorted.length,
       })
-      const item: ExecutionItem = {
-        path: input.path,
-        version: stat.version,
-        manifest,
-        issues: validation.issues,
-        warnings: executionWarnings(validation.issues),
-        updatedAt: stat.updatedAt,
-      }
-      if (input.include?.includes("scripts")) await attachScripts(storage, executionDir, manifest, item)
-      return ok({ type: "execution", item })
     }
 
     if (input.id) {
@@ -896,24 +871,14 @@ async function commit(
     if (input.scripts !== undefined && (input.type !== "execution" || input.action === "delete")) {
       return fail("ECP_REQUEST_INVALID", "scripts applies only to execution create or update.")
     }
-    if (input.id !== undefined && input.path !== undefined) {
-      return fail("ECP_REQUEST_INVALID", "Pass id or path, not both.")
-    }
-    if (input.path !== undefined && input.action === "create") {
-      return fail("ECP_REQUEST_INVALID", "create does not accept path.")
-    }
-    if (input.path !== undefined && input.action !== "create" && typeof input.ifVersion !== "string") {
-      return fail("ECP_REQUEST_INVALID", "ifVersion for a path must be a string.")
-    }
     if (
-      input.path === undefined &&
       input.action !== "create" &&
-      (typeof input.ifVersion !== "number" || !Number.isInteger(input.ifVersion) || (input.ifVersion as number) < 1)
+      (typeof input.ifVersion !== "number" || !Number.isInteger(input.ifVersion) || input.ifVersion < 1)
     ) {
-      return fail("ECP_REQUEST_INVALID", "ifVersion for a stored id must be an integer.")
+      return fail("ECP_REQUEST_INVALID", "ifVersion must be the stored integer version.")
     }
-    if (input.path !== undefined && !services.get(StorageProvider).executionFiles) {
-      return missingPathStorage()
+    if (input.path !== undefined && input.type !== "execution") {
+      return fail("ECP_REQUEST_INVALID", "path applies only to executions.")
     }
 
     const storage = services.get(StorageProvider)
@@ -932,136 +897,240 @@ async function commitExecution(
   input: CommitInput,
   schemaCache: { current?: SchemaCache },
 ): Promise<OperationResponse<CommitData>> {
-  const files = storage.executionFiles
-
   if (input.action === "delete") {
-    if (input.path) {
-      if (!files) return missingPathStorage()
-      if (!input.path.endsWith(".ecp.json")) {
-        return fail("ECP_REQUEST_INVALID", "Execution paths must end with .ecp.json.")
-      }
-      try {
-        await files.remove(input.path, input.ifVersion as string)
-      } catch (error) {
-        return fromThrown(error)
-      }
-      return ok({ type: "execution", version: null })
+    if (input.path !== undefined || input.object !== undefined || input.patch !== undefined) {
+      return fail("ECP_REQUEST_INVALID", "delete takes only id and ifVersion.")
     }
     if (!input.id) return fail("ECP_REQUEST_INVALID", "id is required for delete.")
     await storage.deleteExecution(input.id, input.ifVersion as number)
     return ok({ type: "execution", id: input.id, version: null })
   }
 
-  let manifest: ExecutionManifest
-  let id = input.id
-  if (input.action === "create") {
-    if (!isManifest(input.object)) return fail("ECP_REQUEST_INVALID", "create requires an execution object.")
-    manifest = input.object
-    id = id ?? manifest.execution?.id
-    if (!id) return fail("ECP_REQUEST_INVALID", "create requires id or execution.id.")
-  } else if (input.path) {
-    if (!files) return missingPathStorage()
-    if (!input.path.endsWith(".ecp.json")) {
-      return fail("ECP_REQUEST_INVALID", "Execution paths must end with .ecp.json.")
-    }
-    let currentText: string
-    try {
-      currentText = (await files.stat(input.path)).text
-    } catch (error) {
-      return fromThrown(error)
-    }
-    const loaded = loadExecutionText(currentText)
-    if (loaded.issues.length > 0) {
-      return fail("ECP_EXECUTION_LOAD", loaded.issues[0]?.message ?? "Execution text is not JSON.", {
-        issues: loaded.issues,
-      })
-    }
-    const currentManifest = loaded.manifest as ExecutionManifest
-    if (input.patch) {
-      try {
-        manifest = applyPatch(currentManifest, input.patch)
-      } catch (error) {
-        return fromThrown(error)
-      }
-    } else if (isManifest(input.object)) {
-      manifest = input.object
-    } else {
-      return fail("ECP_REQUEST_INVALID", "update requires object or patch.")
-    }
-  } else {
-    if (!id) return fail("ECP_REQUEST_INVALID", "id is required for update.")
-    const current = await storage.getExecution(id)
-    if (!current) return fail("ECP_NOT_FOUND", `Execution ${id} was not found.`)
-    if (input.patch) {
-      try {
-        manifest = applyPatch(current.manifest, input.patch)
-      } catch (error) {
-        return fromThrown(error)
-      }
-    } else if (isManifest(input.object)) {
-      manifest = input.object
-    } else {
-      return fail("ECP_REQUEST_INVALID", "update requires object or patch.")
+  if (input.action === "create" && input.id !== undefined) {
+    return fail("ECP_REQUEST_INVALID", "Execution create takes no id; storage assigns one and returns it.")
+  }
+  const sources = [input.path, input.object, input.patch].filter((value) => value !== undefined).length
+  if (sources !== 1 || (input.action === "create" && input.patch !== undefined)) {
+    return fail(
+      "ECP_REQUEST_INVALID",
+      input.action === "create"
+        ? "Execution create takes exactly one of path or object."
+        : "Execution update takes exactly one of path, object, or patch.",
+    )
+  }
+  if (input.path !== undefined && input.scripts !== undefined) {
+    return fail("ECP_REQUEST_INVALID", "scripts cannot be combined with path; the scripts come from the working copy folder.")
+  }
+
+  let current: StoredExecution | undefined
+  if (input.action === "update") {
+    if (!input.id) return fail("ECP_REQUEST_INVALID", "id is required for update.")
+    current = await storage.getExecution(input.id)
+    if (!current) {
+      const ids = (await storage.listExecutions()).map((row) => row.id)
+      return fail("ECP_NOT_FOUND", `Execution ${input.id} was not found.`, { suggestions: closeMatches(input.id, ids) })
     }
   }
 
-  const executionDir = input.path ? (dirnameOf(input.path) ?? ".") : storage.storedExecutionDir(id!)
-  if (input.scripts !== undefined && !executionDir) {
-    return fail("ECP_REQUEST_INVALID", "This host keeps no script files for stored executions.")
+  let manifest: ExecutionManifest
+  let sourceDir: string | undefined
+  let scripts = input.scripts
+  if (input.path !== undefined) {
+    const loaded = await loadWorkingCopy(storage, input.path)
+    if (!loaded.ok) return loaded
+    manifest = loaded.manifest
+    sourceDir = dirnameOf(input.path) ?? "."
+    scripts = (await storage.readScripts(sourceDir, manifest)).scripts
+  } else if (input.patch !== undefined) {
+    try {
+      manifest = applyPatch(current!.manifest, input.patch)
+    } catch (error) {
+      return fromThrown(error)
+    }
+  } else if (isManifest(input.object)) {
+    manifest = input.object
+  } else {
+    return fail("ECP_REQUEST_INVALID", `${input.action} requires an execution object.`)
   }
+
+  // A new record has no folder yet: validate inline scripts against a folder named like one, where
+  // only the scripts being saved (the overlay) exist.
+  const storedDir = storage.storedExecutionDir(input.action === "update" ? input.id! : NEW_EXECUTION_PLACEHOLDER)
+  const checked = await validateForSave(
+    services,
+    schemaCache,
+    storage,
+    manifest,
+    input.draft === true,
+    sourceDir ? scriptAccess(storage, sourceDir) : scriptAccess(storage, storedDir, input.scripts),
+  )
+  if (!checked.ok) return checked
+
+  const putOptions = {
+    warnings: checked.warnings,
+    ...(scripts ? { scripts } : {}),
+    ...(input.path !== undefined ? { replaceScripts: true } : {}),
+  }
+  let id = input.id
+  let version: number
+  if (input.action === "update") {
+    version = (await storage.putExecution(id!, manifest, { ...putOptions, ifVersion: input.ifVersion as number })).version
+  } else {
+    const created = await createWithNewId(storage, manifest, input.path, putOptions)
+    id = created.id
+    version = created.version
+  }
+  const data: CommitData = { type: "execution", id: id!, version, warnings: checked.warnings }
+  if (input.draft) data.issues = checked.validation.issues
+  return ok(data)
+}
+
+/** Validate a manifest before it is saved (commit or working-copy write); strict unless draft. */
+async function validateForSave(
+  services: ServiceLookup,
+  schemaCache: { current?: SchemaCache },
+  storage: StorageProviderService,
+  manifest: ExecutionManifest,
+  draft: boolean,
+  access: { executionDir?: string; readText?: ScriptReader },
+): Promise<{ ok: true; validation: ValidationResult; warnings: ValidationIssue[] } | { ok: false; error: OperationError }> {
   const validationRun = await validateWithHostCacheLayers(services, schemaCache, manifest, {
     configs: await storage.listConfigs(),
-    ...scriptAccess(storage, executionDir, input.scripts),
+    ...access,
   })
   const validation = validationRun.result
   const strictErrors = validation.issues.some((issue) => issue.severity === "error")
-  if (!input.draft && strictErrors) {
+  if ((!draft && strictErrors) || (draft && validationRun.blocksDraft)) {
     return {
       ok: false,
-      error: {
-        code: "ECP_MANIFEST_INVALID",
-        message: "The execution is invalid.",
-        issues: validation.issues,
-      },
+      error: { code: "ECP_MANIFEST_INVALID", message: "The execution is invalid.", issues: validation.issues },
     }
   }
-  if (input.draft && validationRun.blocksDraft) {
-    return {
-      ok: false,
-      error: {
-        code: "ECP_MANIFEST_INVALID",
-        message: "The execution is invalid.",
-        issues: validation.issues,
-      },
-    }
-  }
+  return { ok: true, validation, warnings: validation.issues.filter((issue) => issue.severity === "warning") }
+}
 
-  const warnings = validation.issues.filter((issue) => issue.severity === "warning")
-
-  if (input.path && files) {
-    const text = executionManifestText(manifest)
+/** Store a new execution under a storage-assigned id: a slug of its file name or label plus a random suffix. */
+async function createWithNewId(
+  storage: StorageProviderService,
+  manifest: ExecutionManifest,
+  sourcePath: string | undefined,
+  opts: { warnings: ValidationIssue[]; scripts?: Record<string, string>; replaceScripts?: boolean },
+): Promise<{ id: string; version: number }> {
+  const fileName = sourcePath?.split(/[\\/]/).pop()?.replace(/\.ecp\.json$/, "")
+  const base =
+    (fileName ?? manifest.execution?.label ?? "execution")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "execution"
+  for (let attempt = 0; ; attempt += 1) {
+    const id = `${base}-${globalThis.crypto.randomUUID().slice(0, 8)}`
     try {
-      const { version } = await files.write(input.path, text, {
-        ifVersion: input.ifVersion as string | undefined,
-        scripts: input.scripts,
-      })
-      const data: CommitData = { type: "execution", version, warnings }
-      if (input.draft) data.issues = validation.issues
-      return ok(data)
+      return { id, version: (await storage.putExecution(id, manifest, { ...opts, create: true })).version }
     } catch (error) {
-      return fromThrown(error)
+      if ((error as { code?: string }).code !== "ECP_ALREADY_EXISTS" || attempt >= 4) throw error
     }
   }
+}
 
-  const { version } = await storage.putExecution(id!, manifest, {
-    create: input.action === "create",
-    ifVersion: typeof input.ifVersion === "number" ? input.ifVersion : undefined,
-    warnings,
-    ...(input.scripts ? { scripts: input.scripts } : {}),
-  })
-  const data: CommitData = { type: "execution", id: id!, version, warnings }
-  if (input.draft) data.issues = validation.issues
-  return ok(data)
+/** Read and parse a working copy (`.ecp.json` on disk). */
+async function loadWorkingCopy(
+  storage: StorageProviderService,
+  filePath: string,
+): Promise<
+  | { ok: true; manifest: ExecutionManifest; version: string; updatedAt: string }
+  | { ok: false; error: OperationError }
+> {
+  if (!storage.executionFiles) return missingPathStorage()
+  if (!filePath.endsWith(".ecp.json")) return fail("ECP_REQUEST_INVALID", "Execution paths must end with .ecp.json.")
+  let stat: { text: string; version: string; updatedAt: string }
+  try {
+    stat = await storage.executionFiles.stat(filePath)
+  } catch (error) {
+    return fromThrown(error)
+  }
+  const loaded = loadExecutionText(stat.text)
+  if (loaded.issues.length > 0) {
+    return fail("ECP_EXECUTION_LOAD", loaded.issues[0]?.message ?? "Execution text is not JSON.", { issues: loaded.issues })
+  }
+  if (!isRecord(loaded.manifest)) return fail("ECP_EXECUTION_LOAD", "Execution file did not contain an execution object.")
+  return { ok: true, manifest: loaded.manifest as unknown as ExecutionManifest, version: stat.version, updatedAt: stat.updatedAt }
+}
+
+/**
+ * Working-copy access for the App's `/v1/working-copy` route (09). Not one of the three operations:
+ * agents save a working copy into storage with `commit { path }`.
+ * @category Operations
+ */
+export interface WorkingCopyAccess {
+  /** Read a working copy with validation, optionally with its referenced scripts. */
+  read(input: WorkingCopyReadInput): Promise<OperationResponse<ExecutionItem>>
+  /** Write a working copy and the scripts it references. */
+  write(input: WorkingCopyWriteInput): Promise<OperationResponse<WorkingCopyWriteData>>
+}
+
+/**
+ * Build working-copy access over the host's services.
+ * @category Operations
+ */
+export function createWorkingCopyAccess(services: ServiceLookup): WorkingCopyAccess {
+  const schemaCache: { current?: SchemaCache } = {}
+  return {
+    async read(input) {
+      try {
+        const storage = services.get(StorageProvider)
+        const loaded = await loadWorkingCopy(storage, input.path)
+        if (!loaded.ok) return loaded
+        const executionDir = dirnameOf(input.path) ?? "."
+        const validation = await validateWithHostCache(services, schemaCache, loaded.manifest, {
+          configs: await storage.listConfigs(),
+          ...scriptAccess(storage, executionDir),
+        })
+        const item: ExecutionItem = {
+          path: input.path,
+          version: loaded.version,
+          manifest: loaded.manifest,
+          issues: validation.issues,
+          warnings: executionWarnings(validation.issues),
+          updatedAt: loaded.updatedAt,
+        }
+        if (input.include?.includes("scripts")) await attachScripts(storage, executionDir, loaded.manifest, item)
+        return ok(item)
+      } catch (error) {
+        return fromThrown(error)
+      }
+    },
+    async write(input) {
+      try {
+        const storage = services.get(StorageProvider)
+        const files = storage.executionFiles
+        if (!files) return missingPathStorage()
+        if (!input.path.endsWith(".ecp.json")) return fail("ECP_REQUEST_INVALID", "Execution paths must end with .ecp.json.")
+        if (typeof input.ifVersion !== "string") {
+          return fail("ECP_REQUEST_INVALID", "ifVersion must be the working copy string version.")
+        }
+        if (!isManifest(input.manifest)) return fail("ECP_REQUEST_INVALID", "manifest must be an execution object.")
+        const checked = await validateForSave(
+          services,
+          schemaCache,
+          storage,
+          input.manifest,
+          input.draft === true,
+          scriptAccess(storage, dirnameOf(input.path) ?? ".", input.scripts),
+        )
+        if (!checked.ok) return checked
+        const { version } = await files.write(input.path, executionManifestText(input.manifest), {
+          ifVersion: input.ifVersion,
+          ...(input.scripts ? { scripts: input.scripts } : {}),
+        })
+        const data: WorkingCopyWriteData = { version, warnings: checked.warnings }
+        if (input.draft) data.issues = checked.validation.issues
+        return ok(data)
+      } catch (error) {
+        return fromThrown(error)
+      }
+    },
+  }
 }
 
 async function commitConfig(

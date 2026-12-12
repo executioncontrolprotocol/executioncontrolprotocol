@@ -296,21 +296,23 @@ describe("operations", () => {
       action: "create",
       object: echo,
     })
-    expect(created.ok).toBe(true)
-    if (created.ok) expect(created.data.version).toBe(1)
+    if (!created.ok) throw new Error("create")
+    expect(created.data.version).toBe(1)
+    const id = created.data.id!
 
-    const conflict = await host.operations.commit({
+    // Storage assigns ids: the same manifest committed twice is two records.
+    const second = await host.operations.commit({
       type: "execution",
       action: "create",
       object: echo,
     })
-    expect(conflict.ok).toBe(false)
-    if (!conflict.ok) expect(conflict.error.code).toBe("ECP_ALREADY_EXISTS")
+    if (!second.ok) throw new Error("second create")
+    expect(second.data.id).not.toBe(id)
 
     const updated = await host.operations.commit({
       type: "execution",
       action: "update",
-      id: "echo",
+      id,
       ifVersion: 1,
       patch: [{ op: "replace", path: "/execution/label", value: "Echo v2" }],
     })
@@ -320,7 +322,7 @@ describe("operations", () => {
     const stale = await host.operations.commit({
       type: "execution",
       action: "update",
-      id: "echo",
+      id,
       ifVersion: 1,
       object: echo,
     })
@@ -330,7 +332,7 @@ describe("operations", () => {
     const missingVersion = await host.operations.commit({
       type: "execution",
       action: "delete",
-      id: "echo",
+      id,
     })
     expect(missingVersion.ok).toBe(false)
     if (!missingVersion.ok) expect(missingVersion.error.code).toBe("ECP_REQUEST_INVALID")
@@ -369,7 +371,7 @@ describe("operations", () => {
     const deleted = await host.operations.commit({
       type: "execution",
       action: "delete",
-      id: "echo",
+      id,
       ifVersion: 2,
     })
     expect(deleted.ok).toBe(true)
@@ -722,7 +724,6 @@ describe("operations", () => {
     const committed = await host.operations.commit({
       type: "execution",
       action: "create",
-      id: "with-config",
       object: {
         schema: "@executioncontrolprotocol.execution",
         version: "2.0",

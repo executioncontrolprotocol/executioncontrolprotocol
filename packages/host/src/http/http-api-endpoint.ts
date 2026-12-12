@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
-import type { Operations, ServiceContext } from "@executioncontrolprotocol/engine"
+import { createWorkingCopyAccess, type Operations, type ServiceContext, type WorkingCopyAccess } from "@executioncontrolprotocol/engine"
 import { readRunArtifactForHttp } from "@executioncontrolprotocol/local"
 import {
   ArtifactStore,
@@ -18,13 +18,14 @@ import {
   type PluginAdapter as PluginAdapterService,
   type RetrieveInput,
   type RunRecord,
+  type WorkingCopyWriteInput,
   type StorageChange,
   type StorageProvider as StorageProviderService,
 } from "@executioncontrolprotocol/protocol"
 import { HostActivityTracker } from "../activity-tracker.js"
 import { VERSION } from "../version.js"
 import { refuse, statusForEnvelope } from "./envelope.js"
-import { watchExecutionPath } from "./path-watch.js"
+import { watchExecutionFiles } from "./path-watch.js"
 import { resolveAppRoot } from "./resolve-app-root.js"
 import { serveAppStatic } from "./static-app.js"
 
@@ -63,6 +64,7 @@ export class HttpApiEndpoint implements Endpoint {
   private readonly appRoot: string | undefined
   private server: Server | undefined
   private operations: Operations | undefined
+  private workingCopyAccess: WorkingCopyAccess | undefined
   private draining = false
   private startedAt = new Date().toISOString()
   private health: HealthStatus = "starting"
@@ -145,6 +147,11 @@ export class HttpApiEndpoint implements Endpoint {
   private ops(): Operations {
     if (!this.operations) throw new Error("HttpApiEndpoint.bindOperations was not called.")
     return this.operations
+  }
+
+  private workingCopies(): WorkingCopyAccess {
+    this.workingCopyAccess ??= createWorkingCopyAccess(this.ctx.services)
+    return this.workingCopyAccess
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -236,6 +243,35 @@ export class HttpApiEndpoint implements Endpoint {
       }
       if (method === "GET" && pathName === "/v1/watch") {
         await this.handleWatch(req, res, url)
+        return
+      }
+      if (method === "GET" && pathName === "/v1/working-copy") {
+        const filePath = url.searchParams.get("path") ?? ""
+        const include = url.searchParams.get("include") === "scripts" ? (["scripts"] as Array<"scripts">) : undefined
+        if (!path.isAbsolute(filePath)) {
+          this.writeJson(res, 400, refuse("ECP_REQUEST_INVALID", "path must be an absolute .ecp.json working copy."))
+          return
+        }
+        const envelope = await this.workingCopies().read({ path: filePath, ...(include ? { include } : {}) })
+        const body: OperationResponse<unknown> = envelope.ok ? { ok: true, data: { type: "execution", item: envelope.data } } : envelope
+        this.writeJson(res, statusForEnvelope(body), body)
+        return
+      }
+      if (method === "PUT" && pathName === "/v1/working-copy") {
+        this.activity.touch()
+        const body = await readJsonBody(req)
+        if (!body.ok) {
+          this.writeJson(res, body.status, body.envelope)
+          return
+        }
+        const input = body.value as WorkingCopyWriteInput
+        if (typeof input?.path !== "string" || !path.isAbsolute(input.path)) {
+          this.writeJson(res, 400, refuse("ECP_REQUEST_INVALID", "path must be an absolute .ecp.json working copy."))
+          return
+        }
+        const envelope = await this.workingCopies().write(input)
+        const answer: OperationResponse<unknown> = envelope.ok ? { ok: true, data: { type: "execution", ...envelope.data } } : envelope
+        this.writeJson(res, statusForEnvelope(answer), answer)
         return
       }
       const artifactMatch = /^\/v1\/runs\/([^/]+)\/artifacts\/([^/]+)$/.exec(pathName)
@@ -402,12 +438,18 @@ export class HttpApiEndpoint implements Endpoint {
     const unwatch = storage.watch(onChange)
     const releaseWatch =
       watchPath !== undefined ? this.retainWatchedExecution(watchPath) : undefined
+    const storedFile = watchId !== undefined ? storage.storedExecutionFile(watchId) : undefined
+    const storedDir = watchId !== undefined ? storage.storedExecutionDir(watchId) : undefined
     const unwatchPath =
       watchPath !== undefined
-        ? watchExecutionPath(watchPath, (event) => {
+        ? watchExecutionFiles(watchPath, path.dirname(watchPath), (event) => {
             send("file", event)
           })
-        : undefined
+        : storedFile && storedDir
+          ? watchExecutionFiles(storedFile, storedDir, () => {
+              if (types.has("execution")) send("storage", { type: "execution", id: watchId, action: "put" })
+            })
+          : undefined
     const heartbeat = setInterval(() => {
       res.write(`: heartbeat ${new Date().toISOString()}\n\n`)
     }, HEARTBEAT_MS)

@@ -7,7 +7,9 @@ import type {
   OperationResponse,
   RetrieveData,
   ValidationIssue,
+  WorkingCopyWriteInput,
 } from "@executioncontrolprotocol/protocol"
+import type { SaveData } from "./api.js"
 import type { AppValidation } from "./results.js"
 
 /**
@@ -114,7 +116,7 @@ export function applyRetrieveRefusal(
  * @category App
  */
 export function interpretCommitResponse(
-  response: OperationResponse<CommitData>,
+  response: OperationResponse<CommitData | SaveData>,
 ):| { ok: true; version: number | string; issues: ValidationIssue[] }
   | { ok: false; versionConflict: true }
   | { ok: false; message: string } {
@@ -150,9 +152,9 @@ export function applyCommitSuccess(
 }
 
 /**
- * Build a draft execution update, or a refusal reason before calling the host. Script files go to
- * the execution folder the host resolves from the address: beside the file for a path, the stored
- * execution's folder for an id.
+ * Build a draft save, or a refusal reason before calling the host. A working copy (path) is written
+ * through the working-copy route; a stored execution (id) is a `commit` update. Script files go to
+ * that execution's folder.
  * @category App
  */
 export function executionUpdateInput(
@@ -160,20 +162,12 @@ export function executionUpdateInput(
   manifest: ExecutionManifest,
   version: number | string | undefined,
   scripts?: Record<string, string>,
-): CommitInput | { error: string } {
+): CommitInput | WorkingCopyWriteInput | { error: string } {
   if (version === undefined) return { error: "Stored version is not loaded." }
   const withScripts = scripts && Object.keys(scripts).length > 0 ? { scripts } : {}
   if (source.kind === "path") {
     if (typeof version !== "string") return { error: "Path version is not loaded." }
-    return {
-      type: "execution",
-      action: "update",
-      path: source.path,
-      object: manifest,
-      ifVersion: version,
-      draft: true,
-      ...withScripts,
-    }
+    return { path: source.path, manifest, ifVersion: version, draft: true, ...withScripts }
   }
   if (typeof version !== "number") return { error: "Stored version is not loaded." }
   return {
@@ -196,9 +190,9 @@ export function executionUpdateInput(
  * @category App
  */
 export function isExecutionUpdateRefusal(
-  value: CommitInput | { error: string },
+  value: CommitInput | WorkingCopyWriteInput | { error: string },
 ): value is { error: string } {
-  return !("type" in value) && typeof (value as { error?: string }).error === "string"
+  return !("type" in value) && !("manifest" in value) && typeof (value as { error?: string }).error === "string"
 }
 
 export function scriptTextFromRetrieve(

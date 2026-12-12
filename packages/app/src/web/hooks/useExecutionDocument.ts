@@ -53,12 +53,6 @@ function errorOf(error: unknown): OperationError {
   return { code: "ECP_INTERNAL", message: error instanceof Error ? error.message : String(error) }
 }
 
-function retrieveInput(source: ExecutionSource): { type: "execution"; path: string } | { type: "execution"; id: string } {
-  return source.kind === "path"
-    ? { type: "execution", path: source.path }
-    : { type: "execution", id: source.id }
-}
-
 /**
  * Load and hot-reload an execution via `retrieve`. Path sources reload on file events from
  * `/v1/watch?path=`; id sources reload on storage changes for that id. Reloads that arrive
@@ -111,7 +105,7 @@ export function useExecutionDocument(
     const retrieveGeneration = hook?.startRetrieve() ?? 0
     let response
     try {
-      response = await client.retrieve(retrieveInput(source))
+      response = await client.openExecution(source)
     } catch (error) {
       if (error instanceof UnauthorizedError) return
       if (!alive.current) return

@@ -26,8 +26,7 @@ conflict, host problem).
 ```ts
 interface RetrieveInput {
   type: "capability" | "execution" | "config" | "run" | "plugin" | "formatter" | "schema"
-  id?: string                       // one item, full detail; or `path` for an execution
-  path?: string                     // execution address, alternative to `id`
+  id?: string                       // one item, full detail
   query?: string                    // search (capability, execution, config); case-insensitive
   filter?: { plugin?: string; executionId?: string; status?: RunStatus; clientRequestId?: string; dir?: string }
   include?: Array<"steps" | "events" | "manifest" | "state" | "document" | "scripts">
@@ -45,25 +44,25 @@ type RetrieveOutput =
 - `id` and `query` are mutually exclusive; neither = list (most recent first for runs and
   executions, alphabetical otherwise), up to `limit`.
 - Capability item = full capability entry (05). Search items = summaries.
-- Execution item (by `id` or `path`) = `{ id?, path?, version, manifest, issues, warnings,
-  updatedAt }` (`manifest` always included). `version` is a number for a stored id and an opaque
-  string for a path, derived from the file content (it changes when that file or a script
-  committed with it changes). `issues` is the current L0–L3 result, including errors on a draft.
-  Exactly one of `id` or `path`. A host whose storage has no paths returns `ECP_REQUEST_INVALID`
-  for `path`.
+- **Stored vs working copy.** `retrieve` reads what is stored: executions saved by `commit`. An
+  `.ecp.json` file on disk is a **working copy**; `retrieve` does not read it. A working copy is
+  run with `execute { path }`, watched live with `GET /v1/watch?path=` (09), and saved with
+  `commit { path }`.
+- Execution item (by `id`) = `{ id, version, manifest, issues, warnings, updatedAt }` (`manifest`
+  always included). `version` is the stored number. `issues` is the current L0–L3 result,
+  including errors on a draft.
 - `include: ["scripts"]` (execution only; otherwise `ECP_REQUEST_INVALID`) adds
-  `scripts: { "<path as written>": "<text>" }` for every script file the manifest references
-  (transform step `script.path`, `if` `script.path`, `$script.path`), by path or by id. Each value
-  is at most 2 MB. A script that cannot be read (missing, outside the execution folder, too large)
-  is left out of `scripts` and listed in `scriptErrors: { "<path>": "<reason>" }` instead; one bad
+  `scripts: { "<path as written>": "<text>" }` for every script file the stored manifest
+  references (transform step `script.path`, `if` `script.path`, `$script.path`). Each value is at
+  most 2 MB. A script that cannot be read (missing, outside the execution folder, too large) is
+  left out of `scripts` and listed in `scriptErrors: { "<path>": "<reason>" }` instead; one bad
   script never fails the retrieve.
-- `filter.dir` (execution list only) lists `*.ecp.json` under that directory: depth 3, max 200,
-  skipping `node_modules` and dot-folders. Same list envelope as a stored list
-  (`{ type, items, total }`). A directory entry is `{ path, version }` with the opaque string
-  version and no inlined manifest. `dir` with `id` or `query`, or on a non-execution, or on a
-  host with no paths, is `ECP_REQUEST_INVALID`. `path` and `dir` follow the `execute` path rule:
-  absolute, or relative to the caller cwd (CLI and relay resolve first); a `path` must end with
-  `.ecp.json`.
+- `filter.dir` (execution list only) lists working copies: `*.ecp.json` under that directory,
+  depth 3, max 200, skipping `node_modules` and dot-folders, as `{ type, items, total }` with
+  items `{ path }` (no manifest, no version). It is a file picker, not a read. `dir` with `id` or
+  `query`, or on a non-execution, or on a host with no paths, is `ECP_REQUEST_INVALID`. `dir`
+  follows the `execute` path rule: absolute, or relative to the caller cwd (CLI and relay resolve
+  first).
 - Config item = the stored config object (references only).
 - Run item = run record; `include: ["steps"]` adds step records, `["events"]` the events,
   `["state"]` the latest state.
@@ -108,7 +107,9 @@ type ExecuteOutput =
 
 - Exactly one of `execution`, `resume`, `cancel`.
 - `path`: absolute, or relative to the caller's working directory (the CLI and relay resolve it
-  to absolute before sending). Must end with `.ecp.json`.
+  to absolute before sending). Must end with `.ecp.json`. `{ path }` runs the working copy as it
+  is on disk, with its scripts read from its folder (02); nothing is saved. `{ id }` runs the
+  latest stored version.
 - Validation errors (any `error` severity) → `ok: false`, `ECP_MANIFEST_INVALID` (or the
   specific first code for L0/L4), `issues` = all issues. No run is created.
 - `wait: false`, or a run still going at `waitTimeoutMs` → `{ runId, status: "running", … }`;
@@ -122,44 +123,51 @@ type ExecuteOutput =
 interface CommitInput {
   type: "execution" | "config"
   action: "create" | "update" | "delete"
-  id?: string                        // required for update/delete; for create taken from object if absent
-  path?: string                      // execution address, alternative to `id`
-  object?: unknown                   // create: full object; update: full replacement (or use patch)
-  patch?: PatchOp[]                  // update only; mutually exclusive with object
-  ifVersion?: number | string        // number for stored id, opaque string for path
+  id?: string                        // the stored record to update or delete; executions: never on create
+  path?: string                      // execution only: a working copy to read from (never written)
+  object?: unknown                   // create: full object; update: full replacement
+  patch?: PatchOp[]                  // update only
+  ifVersion?: number                 // required for update and delete
   draft?: boolean                    // execution create/update only; default false
-  scripts?: Record<string, string>   // execution only; relative path → UTF-8 text
+  scripts?: Record<string, string>   // execution only, with object/patch; relative path → UTF-8 text
 }
-type CommitOutput = { type: string; id?: string; version: number | string | null; warnings?: ValidationIssue[]; issues?: ValidationIssue[] }
+type CommitOutput = { type: string; id?: string; version: number | null; warnings?: ValidationIssue[]; issues?: ValidationIssue[] }
 ```
 
-- Executions validated L0–L3 before saving; errors → `ok: false`, `ECP_MANIFEST_INVALID`
-  with `issues`.
+- `commit` writes to storage only. Where a stored execution lives is the storage provider's
+  business (05, 07); a caller never names a destination, and `commit` never writes a working
+  copy.
+- **Execution ids belong to storage.** `create` takes no `id`: the provider assigns one and
+  returns it (`id` on an execution create is `ECP_REQUEST_INVALID`). `update` and `delete` take
+  the `id` of an existing stored execution (unknown id → `ECP_NOT_FOUND`). `execution.id` inside
+  the manifest never selects the target; the stored copy's `execution.id` is set to the stored id.
+- **Execution source:** exactly one of `path`, `object`, or (`update` only) `patch`; none, or
+  more than one, is `ECP_REQUEST_INVALID`.
+  - `path` reads the working copy and every script it references from its folder (02 script
+    folder rule, checked at the source), and saves them together: the stored folder ends up with
+    exactly the referenced scripts (stale ones are removed). Nothing is inlined through the
+    caller. A host with no local files refuses `path` (`ECP_REQUEST_INVALID`).
+  - `object` or `patch` saves the manifest; `scripts` (optional) writes those files into the
+    stored folder, for callers that cannot share files with the host. Scripts already in the
+    stored folder are kept. `scripts` with `path` is `ECP_REQUEST_INVALID`.
+- Executions validated L0–L3 before saving, reading scripts from the source (`path` folder,
+  `scripts`, then the stored folder); errors → `ok: false`, `ECP_MANIFEST_INVALID` with `issues`.
 - Configs validated against the plugin's config schema; plugin must be installed
-  (`ECP_PLUGINS_MISSING` otherwise).
-- Create on an existing id → `ECP_ALREADY_EXISTS`. Update/delete with a stale `ifVersion` →
-  `ECP_VERSION_CONFLICT` (message includes the current version). Missing `ifVersion` on
-  update/delete → `ECP_REQUEST_INVALID`.
+  (`ECP_PLUGINS_MISSING` otherwise). Config ids stay in the config object (`id` required); create
+  on an existing config id → `ECP_ALREADY_EXISTS`.
+- Update/delete with a stale `ifVersion` → `ECP_VERSION_CONFLICT` (message includes the current
+  version). Missing or non-integer `ifVersion` on update/delete → `ECP_REQUEST_INVALID`.
 - Other types (capability, run, plugin, formatter, schema) are read-only → `ECP_REQUEST_INVALID`.
-- Execution `path` is an address alternative to `id` (same shape as `execute`). Exactly one.
-  `update` and `delete` accept it. `create` with `path` is `ECP_REQUEST_INVALID`. A host with
-  no paths returns `ECP_REQUEST_INVALID`.
-- Stored ids keep numeric versions (05, 07). A path version is the opaque string from
-  `retrieve`. Stale `ifVersion` is `ECP_VERSION_CONFLICT` (message includes the current
-  version). A number for a path, or a string for a stored id, is `ECP_REQUEST_INVALID`.
-  Missing `ifVersion` on update/delete stays `ECP_REQUEST_INVALID`.
 - `draft: true` (execution create/update only; otherwise `ECP_REQUEST_INVALID`) stores any
   manifest that loads (L0) and passes the base structure schema, whatever its other errors
   (unknown capability, step input vs `accepts`, L2, L3), and returns `{ version, issues }`.
   The default remains strict: errors reject with `ECP_MANIFEST_INVALID`. `draft` applies to
-  `object` and to the manifest produced by `patch`. A load or base-structure failure still
+  `path`, `object` and the manifest produced by `patch`. A load or base-structure failure still
   rejects.
-- `scripts` (execution only) writes those relative files with the manifest, into the execution
-  folder (02): beside the `.ecp.json` for a path, the stored execution's folder for an id.
-  Validation reads them in place of the files on disk. A key that is absolute, has a `..` segment
-  or links outside that folder is `ECP_REQUEST_INVALID`. A host that keeps no files for stored
-  executions refuses `scripts` with an id (`ECP_REQUEST_INVALID`). Each value is at most 2 MB.
-  Deleting a stored execution removes its folder.
+- Script keys (from `path` or `scripts`) that are absolute, have a `..` segment or link outside
+  the folder are `ECP_REQUEST_INVALID`. A host that keeps no files for stored executions refuses
+  `scripts` (`ECP_REQUEST_INVALID`). Each script is at most 2 MB. Deleting a stored execution
+  removes its folder.
 
 ## Patch format
 

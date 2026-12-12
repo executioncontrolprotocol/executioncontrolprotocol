@@ -137,12 +137,8 @@ function ReadOnlyFileBody({
   useEffect(() => {
     let alive = true
     setError(undefined)
-    const input =
-      source.kind === "path"
-        ? { type: "execution" as const, path: source.path, include: ["scripts"] as Array<"scripts"> }
-        : { type: "execution" as const, id: source.id, include: ["scripts"] as Array<"scripts"> }
     client
-      .retrieve(input)
+      .openExecution(source, ["scripts"])
       .then((response) => {
         if (!alive) return
         const parsed = scriptTextFromRetrieve(response, manifestKey)
@@ -194,12 +190,8 @@ function ScriptText({
     let alive = true
     setLoadError(undefined)
     setLoaded(false)
-    const input =
-      source.kind === "path"
-        ? { type: "execution" as const, path: source.path, include: ["scripts"] as Array<"scripts"> }
-        : { type: "execution" as const, id: source.id, include: ["scripts"] as Array<"scripts"> }
     client
-      .retrieve(input)
+      .openExecution(source, ["scripts"])
       .then((response) => {
         if (!alive) return
         const parsed = scriptTextFromRetrieve(response, manifestKey)

@@ -288,27 +288,25 @@ describe("JSON Schemas", () => {
 })
 
 describe("path draft operation input schemas", () => {
-  it("allows path, draft, scripts, and string ifVersion on commit", () => {
+  it("takes path as a commit source, ids only from storage, and integer ifVersion", () => {
     const commitValidate = ajv().compile(readJson(path.join(schemaDir, "commit.input.schema.json")) as object)
-    expect(
-      commitValidate({
-        type: "execution",
-        action: "update",
-        path: "/tmp/flow.ecp.json",
-        ifVersion: "abc123",
-        draft: true,
-        object: {},
-        scripts: { "a.js": "x" },
-      }),
-    ).toBe(true)
+    expect(commitValidate({ type: "execution", action: "create", path: "/tmp/x.ecp.json" })).toBe(true)
+    expect(commitValidate({ type: "execution", action: "create", path: "/tmp/x.ecp.json", draft: true })).toBe(true)
+    expect(commitValidate({ type: "execution", action: "update", id: "x-1", ifVersion: 2, path: "/tmp/x.ecp.json" })).toBe(true)
+    expect(commitValidate({ type: "execution", action: "update", id: "x-1", ifVersion: 2, object: {}, scripts: { "a.js": "x" } })).toBe(true)
+    expect(commitValidate({ type: "execution", action: "create", id: "mine", object: {} })).toBe(false)
+    expect(commitValidate({ type: "execution", action: "update", id: "x-1", ifVersion: "abc", object: {} })).toBe(false)
+    expect(commitValidate({ type: "execution", action: "update", path: "/tmp/x.ecp.json", ifVersion: 1, object: {} })).toBe(false)
     expect(commitValidate({ type: "execution", action: "create", path: "/tmp/x.ecp.json", object: {} })).toBe(false)
+    expect(commitValidate({ type: "execution", action: "create", path: "/tmp/x.ecp.json", scripts: { "a.js": "x" } })).toBe(false)
+    expect(commitValidate({ type: "execution", action: "delete", id: "x-1", ifVersion: 1, path: "/tmp/x.ecp.json" })).toBe(false)
+    expect(commitValidate({ type: "config", action: "create", path: "/tmp/x.ecp.json" })).toBe(false)
   })
 
-  it("allows path, filter.dir, and include scripts on retrieve", () => {
+  it("reads storage only on retrieve: filter.dir and include scripts, no path", () => {
     const retrieveValidate = ajv().compile(readJson(path.join(schemaDir, "retrieve.input.schema.json")) as object)
-    expect(
-      retrieveValidate({ type: "execution", path: "/tmp/x.ecp.json", include: ["scripts"] }),
-    ).toBe(true)
+    expect(retrieveValidate({ type: "execution", id: "x-1", include: ["scripts"] })).toBe(true)
+    expect(retrieveValidate({ type: "execution", path: "/tmp/x.ecp.json" })).toBe(false)
     expect(retrieveValidate({ type: "execution", filter: { dir: "/tmp" } })).toBe(true)
     expect(retrieveValidate({ type: "config", scripts: true, include: ["scripts"] } as never)).toBe(false)
   })

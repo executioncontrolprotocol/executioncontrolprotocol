@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync } from "node:fs"
 import path from "node:path"
 import { resolveScriptPath, scriptKeysOf } from "@executioncontrolprotocol/engine"
 import type { ExecutionManifest, ExecutionScripts } from "@executioncontrolprotocol/protocol"
@@ -106,6 +106,34 @@ export function scriptWriteTargets(
  */
 export async function writeScriptTargets(targets: ReadonlyArray<{ absolute: string; text: string }>): Promise<void> {
   for (const target of targets) await atomicWriteText(target.absolute, target.text)
+}
+
+/**
+ * Remove every file under `folder` that is not in `keep` (absolute paths), then empty folders.
+ * Symlinks are removed as links, never followed.
+ * @category Storage
+ */
+export function pruneScriptFolder(folder: string, keep: ReadonlySet<string>): void {
+  const root = path.resolve(folder)
+  if (!existsSync(root)) return
+  const kept = new Set([...keep].map((file) => path.resolve(file)))
+  const walk = (dir: string): boolean => {
+    let empty = true
+    for (const entry of readdirSync(dir)) {
+      const full = path.join(dir, entry)
+      const stat = lstatSync(full)
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        if (walk(full)) rmdirSync(full)
+        else empty = false
+      } else if (kept.has(full)) {
+        empty = false
+      } else {
+        unlinkSync(full)
+      }
+    }
+    return empty
+  }
+  walk(root)
 }
 
 function isInside(root: string, target: string): boolean {

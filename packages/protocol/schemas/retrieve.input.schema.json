@@ -3,47 +3,134 @@
   "$id": "ecp://protocol/retrieve.input.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "required": ["type"],
+  "required": [
+    "type"
+  ],
   "properties": {
-    "type": { "enum": ["capability", "execution", "config", "run", "plugin", "formatter", "schema"] },
-    "id": { "type": "string", "minLength": 1 },
-    "path": { "type": "string", "minLength": 1 },
-    "query": { "type": "string", "minLength": 1 },
-    "filter": { "type": "object" },
+    "type": {
+      "enum": [
+        "capability",
+        "execution",
+        "config",
+        "run",
+        "plugin",
+        "formatter",
+        "schema"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1
+    },
+    "filter": {
+      "type": "object"
+    },
     "include": {
       "type": "array",
-      "items": { "enum": ["steps", "events", "manifest", "state", "document", "scripts"] },
+      "items": {
+        "enum": [
+          "steps",
+          "events",
+          "manifest",
+          "state",
+          "document",
+          "scripts"
+        ]
+      },
       "uniqueItems": true
     },
-    "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
-    "format": { "type": "string" },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "format": {
+      "type": "string"
+    },
     "output": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path"],
-      "properties": { "path": { "type": "string", "minLength": 1 } }
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   },
   "allOf": [
-    { "not": { "required": ["id", "query"] } },
-    { "not": { "required": ["id", "path"] } },
-    { "not": { "required": ["path", "query"] } },
     {
-      "if": {
-        "properties": { "filter": { "type": "object", "required": ["dir"] } },
-        "required": ["filter"]
-      },
-      "then": {
-        "properties": { "type": { "const": "execution" } },
-        "not": { "anyOf": [{ "required": ["id"] }, { "required": ["path"] }, { "required": ["query"] }] }
+      "not": {
+        "required": [
+          "id",
+          "query"
+        ]
       }
     },
     {
       "if": {
-        "properties": { "include": { "type": "array", "contains": { "const": "scripts" } } },
-        "required": ["include"]
+        "properties": {
+          "filter": {
+            "type": "object",
+            "required": [
+              "dir"
+            ]
+          }
+        },
+        "required": [
+          "filter"
+        ]
       },
-      "then": { "properties": { "type": { "const": "execution" } } }
+      "then": {
+        "properties": {
+          "type": {
+            "const": "execution"
+          }
+        },
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "id"
+              ]
+            },
+            {
+              "required": [
+                "query"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "include": {
+            "type": "array",
+            "contains": {
+              "const": "scripts"
+            }
+          }
+        },
+        "required": [
+          "include"
+        ]
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "execution"
+          }
+        }
+      }
     }
   ]
 }

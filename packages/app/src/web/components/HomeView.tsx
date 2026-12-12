@@ -58,7 +58,7 @@ function fileName(path: string): string {
  * @category App
  */
 export function HomeView({ client, dir, onOpen }: HomeViewProps) {
-  const [files, setFiles] = useState<Array<{ path: string; version: string }> | undefined>(undefined)
+  const [files, setFiles] = useState<Array<{ path: string }> | undefined>(undefined)
   const [filesError, setFilesError] = useState<string | undefined>(undefined)
   const [executions, setExecutions] = useState<StoredExecutionSummary[] | undefined>(undefined)
   const [runs, setRuns] = useState<RunRecord[] | undefined>(undefined)
@@ -75,7 +75,7 @@ export function HomeView({ client, dir, onOpen }: HomeViewProps) {
             setFilesError(response.error.message)
             return
           }
-          const rows = retrieveItems<{ path: string; version: string }>(response)
+          const rows = retrieveItems<{ path: string }>(response)
           setFiles(rows)
         })
         .catch((error: unknown) => alive && setFilesError(messageOf(error)))
