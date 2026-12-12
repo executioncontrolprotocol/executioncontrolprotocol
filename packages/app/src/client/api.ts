@@ -7,6 +7,7 @@ import type {
   OperationResponse,
   RetrieveData,
   RetrieveInput,
+  WorkingCopyWriteInput,
 } from "@executioncontrolprotocol/protocol"
 
 /**
@@ -14,6 +15,13 @@ import type {
  * @category App
  */
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
+
+/**
+ * Answer of {@link AppHostClient.saveExecution}: a stored commit (numeric version) or a working-copy
+ * write (opaque string version).
+ * @category App
+ */
+export type SaveData = Omit<CommitData, "version"> & { version: number | string | null }
 
 const UNAUTHORIZED_CODE = "ECP_UNAUTHORIZED"
 const HOST_UNAVAILABLE_CODE = "ECP_HOST_UNAVAILABLE"
@@ -123,7 +131,7 @@ export interface WatchUrlOptions {
   types?: Array<"run" | "execution" | "config">
   /** Only stream run changes for this run id. */
   runId?: string
-  /** Absolute `.ecp.json` path to watch (with its `$script.path` files). */
+  /** Absolute `.ecp.json` working copy to watch (with every script file it references). */
   path?: string
   /** Stored execution id to watch (with `execution` and `run` storage events). */
   id?: string
@@ -177,6 +185,37 @@ export class AppHostClient {
   /** `POST /v1/commit`. */
   commit(input: CommitInput): Promise<OperationResponse<CommitData>> {
     return this.post("/v1/commit", input)
+  }
+
+  /**
+   * Open an execution in the retrieve shape `{ type: "execution", item }`: a stored id through
+   * `retrieve`, a working copy through `GET /v1/working-copy` (09).
+   */
+  async openExecution(
+    source: { kind: "path"; path: string } | { kind: "id"; id: string },
+    include?: Array<"scripts">,
+  ): Promise<OperationResponse<RetrieveData>> {
+    if (source.kind === "id") {
+      return this.retrieve({ type: "execution", id: source.id, ...(include ? { include } : {}) })
+    }
+    const params = new URLSearchParams({ path: source.path })
+    if (include?.includes("scripts")) params.set("include", "scripts")
+    const response = await this.send(`/v1/working-copy?${params.toString()}`, { method: "GET" })
+    return toOperationResponse<RetrieveData>(response.status, parseJson(await response.text()))
+  }
+
+  /**
+   * Save an open execution: `commit` for a stored id, `PUT /v1/working-copy` for a working copy.
+   * Both answer `{ type: "execution", version, warnings, issues? }`.
+   */
+  async saveExecution(input: CommitInput | WorkingCopyWriteInput): Promise<OperationResponse<SaveData>> {
+    if (!("manifest" in input)) return this.commit(input)
+    const response = await this.send("/v1/working-copy", {
+      method: "PUT",
+      headers: { "Content-Type": JSON_CONTENT_TYPE },
+      body: JSON.stringify(input),
+    })
+    return toOperationResponse<SaveData>(response.status, parseJson(await response.text()))
   }
 
   /** Absolute URL of `GET /v1/runs/:runId/artifacts/:name`. */

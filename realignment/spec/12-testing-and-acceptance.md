@@ -127,7 +127,8 @@ Additional acceptance for App canvas editing (later phases; not part of the A1â€
   phase).
 - Strict `commit` of a manifest with L2/L3 errors refuses; `commit` with `draft: true` stores it
   and returns `{ version, issues }`; `execute` still refuses.
-- `retrieve` and `commit` by path round-trip; a stale `ifVersion` returns `ECP_VERSION_CONFLICT`.
+- `commit { path }` saves a working copy and its scripts under a storage-assigned id without
+  touching the file; `retrieve` refuses `path`; a stale `ifVersion` returns `ECP_VERSION_CONFLICT`.
 - The App makes no request outside `POST /v1/retrieve`, `POST /v1/execute`, `POST /v1/commit`,
-  `GET /v1/watch`, and `GET /v1/runs/:id/artifacts/:name`.
+  `GET /v1/watch`, `GET` and `PUT /v1/working-copy`, and `GET /v1/runs/:id/artifacts/:name`.
 - App canvas e2e: menus, connect (incompatible drop refused), autosave with no Save button.

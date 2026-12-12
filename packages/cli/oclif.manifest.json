@@ -58,8 +58,12 @@
       "enableJsonFlag": false,
       "examples": [
         {
-          "command": "<%= config.bin %> commit --type execution --action create --id demo --object @./demo.ecp.json",
-          "description": "Creates a stored execution from a JSON file referenced with @path."
+          "command": "<%= config.bin %> commit --type execution --action create --path ./demo.ecp.json",
+          "description": "Saves a working copy and the scripts it references as a new stored execution; prints the new id."
+        },
+        {
+          "command": "<%= config.bin %> commit --type execution --action update --id demo-3f2a91c0 --if-version 2 --path ./demo.ecp.json",
+          "description": "Saves a working copy over an existing stored execution."
         }
       ],
       "flags": {
@@ -83,14 +87,14 @@
           "type": "boolean"
         },
         "id": {
-          "description": "Object id (required for update/delete and optional on create).",
+          "description": "Stored id to update or delete. Execution create takes none: storage assigns and prints it.",
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "id",
           "type": "option"
         },
         "if-version": {
-          "description": "Expected version for optimistic concurrency (integer for ids, string for paths).",
+          "description": "Stored integer version being replaced (update and delete).",
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "if-version",
@@ -123,7 +127,7 @@
           "type": "option"
         },
         "path": {
-          "description": "Update or delete an execution file by absolute or cwd-relative path.",
+          "description": "Execution working copy (.ecp.json, absolute or cwd-relative) to save with every script it references. Never written.",
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "path",
@@ -1039,7 +1043,7 @@
           "type": "option"
         },
         "id": {
-          "description": "Fetch one item by id instead of listing.",
+          "description": "Fetch one item by id instead of listing (executions: a stored id).",
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "id",
@@ -1076,13 +1080,6 @@
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "out",
-          "type": "option"
-        },
-        "path": {
-          "description": "Fetch one execution file by absolute or cwd-relative path.",
-          "hasDynamicHelp": false,
-          "multiple": false,
-          "name": "path",
           "type": "option"
         },
         "query": {

@@ -29,18 +29,21 @@ export interface PathWatchEvent {
 }
 
 /**
- * Watch an execution file and its `$script.path` references.
- * Debounces 100 ms; polls every 2 s as a fallback.
+ * The one execution watcher, for working copies and stored executions alike: it follows the manifest
+ * file and every script file the manifest references inside `executionDir` (never a whole folder),
+ * and re-reads that set after each change. Debounces 100 ms; polls every 2 s as a fallback.
  * @category Host
  */
-export function watchExecutionPath(
-  executionPath: string,
+export function watchExecutionFiles(
+  manifestPath: string,
+  executionDir: string,
   onChange: (event: PathWatchEvent) => void,
 ): () => void {
-  const resolved = path.resolve(executionPath)
+  const resolved = path.resolve(manifestPath)
   if (!resolved.endsWith(".ecp.json")) {
-    throw new Error("path watch requires a .ecp.json execution file")
+    throw new Error("execution watch requires a .ecp.json manifest file")
   }
+  const folder = path.resolve(executionDir)
 
   let closed = false
   let debounce: ReturnType<typeof setTimeout> | undefined
@@ -72,7 +75,7 @@ export function watchExecutionPath(
       if (!existsSync(resolved)) return []
       const text = readFileSync(resolved, "utf8")
       const manifest = JSON.parse(text) as ExecutionManifest
-      return scriptPathsOf(manifest, path.dirname(resolved))
+      return scriptPathsOf(manifest, folder)
     } catch {
       return []
     }

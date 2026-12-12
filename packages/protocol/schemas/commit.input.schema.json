@@ -3,57 +3,292 @@
   "$id": "ecp://protocol/commit.input.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "required": ["type", "action"],
+  "required": [
+    "type",
+    "action"
+  ],
   "properties": {
-    "type": { "enum": ["execution", "config"] },
-    "action": { "enum": ["create", "update", "delete"] },
-    "id": { "type": "string", "minLength": 1 },
-    "path": { "type": "string", "minLength": 1 },
-    "object": {},
-    "patch": { "type": "array" },
-    "ifVersion": {
-      "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "minLength": 1 }]
+    "type": {
+      "enum": [
+        "execution",
+        "config"
+      ]
     },
-    "draft": { "type": "boolean" },
+    "action": {
+      "enum": [
+        "create",
+        "update",
+        "delete"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "object": {},
+    "patch": {
+      "type": "array"
+    },
+    "ifVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "draft": {
+      "type": "boolean"
+    },
     "scripts": {
       "type": "object",
-      "additionalProperties": { "type": "string" }
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   },
   "allOf": [
     {
-      "if": { "properties": { "action": { "enum": ["update", "delete"] } }, "required": ["action"] },
-      "then": { "required": ["ifVersion"] }
-    },
-    {
-      "if": { "properties": { "action": { "const": "update" } }, "required": ["action"] },
-      "then": { "not": { "required": ["object", "patch"] } }
-    },
-    {
-      "if": { "properties": { "action": { "const": "create" } }, "required": ["action"] },
-      "then": { "not": { "required": ["path"] } }
-    },
-    {
-      "if": { "properties": { "action": { "enum": ["update", "delete"] } }, "required": ["action"] },
+      "if": {
+        "properties": {
+          "action": {
+            "enum": [
+              "update",
+              "delete"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
       "then": {
-        "oneOf": [
-          { "required": ["id"], "not": { "required": ["path"] } },
-          { "required": ["path"], "not": { "required": ["id"] } }
+        "required": [
+          "ifVersion"
         ]
       }
     },
     {
-      "if": { "properties": { "draft": { "const": true } }, "required": ["draft"] },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "update"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
       "then": {
-        "properties": { "type": { "const": "execution" }, "action": { "enum": ["create", "update"] } },
-        "required": ["type", "action"]
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "object",
+                "patch"
+              ]
+            },
+            {
+              "required": [
+                "object",
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "patch",
+                "path"
+              ]
+            }
+          ]
+        }
       }
     },
     {
-      "if": { "required": ["scripts"] },
+      "if": {
+        "properties": {
+          "action": {
+            "enum": [
+              "update",
+              "delete"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
       "then": {
-        "properties": { "type": { "const": "execution" }, "action": { "enum": ["create", "update"] } },
-        "required": ["type", "action"]
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "draft": {
+            "const": true
+          }
+        },
+        "required": [
+          "draft"
+        ]
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "execution"
+          },
+          "action": {
+            "enum": [
+              "create",
+              "update"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "action"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "scripts"
+        ]
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "execution"
+          },
+          "action": {
+            "enum": [
+              "create",
+              "update"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "action"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "delete"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "object"
+              ]
+            },
+            {
+              "required": [
+                "patch"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "path"
+        ]
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "execution"
+          },
+          "action": {
+            "enum": [
+              "create",
+              "update"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "action"
+        ],
+        "not": {
+          "required": [
+            "scripts"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "execution"
+          },
+          "action": {
+            "const": "create"
+          }
+        },
+        "required": [
+          "type",
+          "action"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "id"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "create"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "path",
+                "object"
+              ]
+            },
+            {
+              "required": [
+                "patch"
+              ]
+            }
+          ]
+        }
       }
     }
   ]

@@ -16,8 +16,12 @@ export default class Commit extends Command {
 
   static override examples = [
     {
-      description: "Creates a stored execution from a JSON file referenced with @path.",
-      command: "<%= config.bin %> commit --type execution --action create --id demo --object @./demo.ecp.json",
+      description: "Saves a working copy and the scripts it references as a new stored execution; prints the new id.",
+      command: "<%= config.bin %> commit --type execution --action create --path ./demo.ecp.json",
+    },
+    {
+      description: "Saves a working copy over an existing stored execution.",
+      command: "<%= config.bin %> commit --type execution --action update --id demo-3f2a91c0 --if-version 2 --path ./demo.ecp.json",
     },
   ]
 
@@ -32,12 +36,17 @@ export default class Commit extends Command {
       options: ["create", "update", "delete"],
       description: "create, update, or delete.",
     }),
-    id: Flags.string({ description: "Object id (required for update/delete and optional on create)." }),
-    path: Flags.string({ description: "Update or delete an execution file by absolute or cwd-relative path." }),
+    id: Flags.string({
+      description: "Stored id to update or delete. Execution create takes none: storage assigns and prints it.",
+    }),
+    path: Flags.string({
+      description:
+        "Execution working copy (.ecp.json, absolute or cwd-relative) to save with every script it references. Never written.",
+    }),
     draft: Flags.boolean({ description: "Store despite L2/L3 validation errors when L1 passes.", default: false }),
     object: Flags.string({ description: "Full object JSON, @file, or - (stdin)." }),
     patch: Flags.string({ description: "JSON Patch array, @file, or - (stdin) for updates." }),
-    "if-version": Flags.string({ description: "Expected version for optimistic concurrency (integer for ids, string for paths)." }),
+    "if-version": Flags.string({ description: "Stored integer version being replaced (update and delete)." }),
     json: Flags.boolean({
       description:
         "Print one JSON object on stdout: { ok: true, data } on success, { ok: false, error } on failure (exit code non-zero).",
@@ -67,12 +76,10 @@ export default class Commit extends Command {
     try {
       let ifVersion: CommitInput["ifVersion"]
       if (flags["if-version"] !== undefined) {
-        if (flags.path) {
-          ifVersion = flags["if-version"]
-        } else if (/^[1-9]\d*$/.test(flags["if-version"])) {
+        if (/^[1-9]\d*$/.test(flags["if-version"])) {
           ifVersion = Number(flags["if-version"])
         } else {
-          this.error("ifVersion for a stored id must be an integer.", { exit: 2 })
+          this.error("--if-version must be the stored integer version.", { exit: 2 })
         }
       }
       const input: CommitInput = {

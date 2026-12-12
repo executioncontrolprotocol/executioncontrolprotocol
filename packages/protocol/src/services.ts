@@ -205,12 +205,19 @@ export interface StorageProvider extends Lifecycle {
   listExecutions(): Promise<StoredExecutionSummary[]>
   /**
    * Create or replace an execution. `scripts` (relative path → text) are written into the stored
-   * execution's folder; hosts without one reject them with `ECP_REQUEST_INVALID`.
+   * execution's folder; hosts without one reject them with `ECP_REQUEST_INVALID`. With
+   * `replaceScripts`, other files in that folder are removed so it holds exactly `scripts`.
    */
   putExecution(
     id: string,
     manifest: ExecutionManifest,
-    opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> },
+    opts: {
+      ifVersion?: number
+      create?: boolean
+      warnings?: ValidationIssue[]
+      scripts?: Record<string, string>
+      replaceScripts?: boolean
+    },
   ): Promise<{ version: number }>
   /** Delete an execution at a known version, with its folder. */
   deleteExecution(id: string, ifVersion: number): Promise<void>
@@ -219,6 +226,11 @@ export interface StorageProvider extends Lifecycle {
    * when this host keeps no files for stored executions.
    */
   storedExecutionDir(id: string): string | undefined
+  /**
+   * The manifest file of a stored execution, for watching; undefined when this host keeps no
+   * files for stored executions.
+   */
+  storedExecutionFile(id: string): string | undefined
   /** Load one config. */
   getConfig(id: string): Promise<ConfigObject | undefined>
   /** List configs, optionally for one plugin id or short name. */

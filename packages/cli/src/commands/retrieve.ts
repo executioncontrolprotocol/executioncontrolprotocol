@@ -38,8 +38,7 @@ export default class Retrieve extends Command {
       options: ["capability", "execution", "config", "run", "plugin", "formatter", "schema"],
       description: "What to list or fetch (capability, execution, config, run, plugin, formatter, schema).",
     }),
-    id: Flags.string({ description: "Fetch one item by id instead of listing." }),
-    path: Flags.string({ description: "Fetch one execution file by absolute or cwd-relative path." }),
+    id: Flags.string({ description: "Fetch one item by id instead of listing (executions: a stored id)." }),
     query: Flags.string({ description: "Fuzzy search string when listing capabilities or executions." }),
     limit: Flags.integer({ description: "Maximum rows to return (default 10, max 100)." }),
     include: Flags.string({
@@ -90,7 +89,6 @@ export default class Retrieve extends Command {
       const input: RetrieveInput = {
         type: flags.type as RetrieveType,
         id: flags.id,
-        path: flags.path ? resolvePath(flags.path) : undefined,
         query: flags.query,
         limit: flags.limit,
         include: parseInclude(flags.include) as RetrieveInput["include"],

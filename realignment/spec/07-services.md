@@ -93,9 +93,10 @@ interface CapabilityCall {
 interface StorageProvider extends Lifecycle {
   getExecution(id: string): Promise<StoredExecution | undefined>
   listExecutions(): Promise<StoredExecutionSummary[]>
-  putExecution(id: string, manifest: ExecutionManifest, opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string> }): Promise<{ version: number }>
+  putExecution(id: string, manifest: ExecutionManifest, opts: { ifVersion?: number; create?: boolean; warnings?: ValidationIssue[]; scripts?: Record<string, string>; replaceScripts?: boolean }): Promise<{ version: number }>  // replaceScripts: the folder ends up with exactly `scripts`
   deleteExecution(id: string, ifVersion: number): Promise<void>    // also removes the stored execution's folder
   storedExecutionDir(id: string): string | undefined              // execution folder for a stored id; undefined when the host keeps no files
+  storedExecutionFile(id: string): string | undefined             // its manifest file, for the execution watcher (09)
   getConfig(id: string): Promise<ConfigObject | undefined>
   listConfigs(plugin?: string): Promise<ConfigObject[]>
   putConfig(config: ConfigObject, opts: { ifVersion?: number; create?: boolean }): Promise<{ version: number }>

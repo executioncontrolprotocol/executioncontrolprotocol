@@ -21,7 +21,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
 | Examples | 16 |
-| Other | 45 |
+| Other | 46 |
 
 ## All files
 
@@ -141,6 +141,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/app-route-pill-levels.md` | Other | current |
 | `.changeset/azure-blob-delete.md` | Other | current |
 | `.changeset/capture-pr4.md` | Other | current |
+| `.changeset/commit-publishes-working-copies.md` | Other | current |
 | `.changeset/core-parse-csv.md` | Other | current |
 | `.changeset/core-transform-step-contracts.md` | Other | current |
 | `.changeset/declared-file-access-pr2.md` | Other | current |

@@ -159,10 +159,11 @@ test.describe("Autosave and undo", () => {
       },
       scripts: { "scripts/step.js": "return input.value\n" },
     })
-    expect(put.ok, JSON.stringify(put)).toBe(true)
-    const scriptFile = path.join(harness.home, "store", "executions", "stored-script", "scripts", "step.js")
+    if (!put.ok) throw new Error(JSON.stringify(put))
+    const storedId = put.data.id!
+    const scriptFile = path.join(harness.home, "store", "executions", storedId, "scripts", "step.js")
 
-    await page.goto(appUrl(harness.baseUrl, harness.token, { id: "stored-script", dir: harness.workDir }))
+    await page.goto(appUrl(harness.baseUrl, harness.token, { id: storedId, dir: harness.workDir }))
     await expect(page.getByTestId("workspace")).toBeVisible({ timeout: 20_000 })
     await page.getByTestId("ecp-step-map").click()
     const editor = page.getByTestId("node-script-editor")

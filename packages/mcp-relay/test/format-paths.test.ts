@@ -62,8 +62,8 @@ describe("format and paths", () => {
     expect(resolveRetrievePaths({ type: "capability", output: { path: "cap.json" } }, cwd).output?.path).toBe(
       path.join(cwd, "cap.json"),
     )
-    expect(resolveRetrievePaths({ type: "execution", path: "flows/x.ecp.json" }, cwd).path).toBe(
-      path.join(cwd, "flows", "x.ecp.json"),
+    expect(resolveRetrievePaths({ type: "execution", filter: { dir: "flows" } }, cwd).filter?.dir).toBe(
+      path.join(cwd, "flows"),
     )
     expect(
       resolveRetrievePaths({ type: "execution", filter: { dir: "home" } }, cwd).filter?.dir,

@@ -7,7 +7,7 @@ import { ExpressionEngine, Formatter as FormatterToken, PluginAdapter, SecretsPr
 import { QuickJsExpressionEngine } from "../../quickjs/src/index.js"
 import { LocalStorage } from "../../local/src/storage/storage.js"
 import { manifestExecutionText } from "../../local/src/storage/execution-files.js"
-import { createEnvironment, type ServiceClass } from "../src/index.js"
+import { createEnvironment, createWorkingCopyAccess, type ServiceClass } from "../src/index.js"
 import { FixturePluginAdapter, MemorySecrets, MemoryStorage } from "../src/testing/index.js"
 import { readFileSync as readFixture } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -92,7 +92,11 @@ async function startMemoryHost() {
   return { host, storage, expression }
 }
 
-describe("path-addressed retrieve and commit", () => {
+function workingCopies(host: { services: Parameters<typeof createWorkingCopyAccess>[0] }) {
+  return createWorkingCopyAccess(host.services)
+}
+
+describe("working copies", () => {
   let tmpdir: string
   let execFile: string
 
@@ -102,323 +106,309 @@ describe("path-addressed retrieve and commit", () => {
     writeFileSync(execFile, manifestExecutionText(echo))
   })
 
-  it("refuses scripts on delete and integer ifVersion with path on create", async () => {
+  it("reads a working copy with a string version", async () => {
     const { host } = await startLocalHost(tmpdir)
-    const got = await host.operations.retrieve({ type: "execution", path: execFile })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
-    const scriptsDelete = await host.operations.commit({
-      type: "execution",
-      action: "delete",
-      path: execFile,
-      ifVersion: version,
-      scripts: { "x.js": "y" },
-    })
-    expect(scriptsDelete.ok).toBe(false)
-    const intPath = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: execFile,
-      ifVersion: 1,
-      object: echo,
-    })
-    expect(intPath.ok).toBe(false)
+    const got = await workingCopies(host).read({ path: execFile })
+    if (!got.ok) throw new Error("read")
+    expect(got.data.path).toBe(execFile)
+    expect(got.data.id).toBeUndefined()
+    expect(typeof got.data.version).toBe("string")
+    expect(got.data.version).toHaveLength(64)
+    expect(got.data.issues).toBeDefined()
+    expect(got.data.warnings).toBeDefined()
     await host.stop()
   })
 
-  it("covers additional retrieve and commit refusals", async () => {
+  it("writes a working copy with its string version and preserves key order", async () => {
+    const file = path.join(tmpdir, "write.ecp.json")
+    writeFileSync(file, manifestExecutionText(echo))
     const { host } = await startLocalHost(tmpdir)
-    const combo = await host.operations.retrieve({ type: "execution", filter: { dir: tmpdir }, query: "x" })
-    expect(combo.ok).toBe(false)
-    const missing = await host.operations.retrieve({
-      type: "execution",
-      path: path.join(tmpdir, "missing.ecp.json"),
-    })
-    expect(missing.ok).toBe(false)
-    if (!missing.ok) expect(missing.error.code).toBe("ECP_NOT_FOUND")
-    const badSuffix = await host.operations.commit({
-      type: "execution",
-      action: "delete",
-      path: path.join(tmpdir, "nope.json"),
-      ifVersion: "1",
-    })
-    expect(badSuffix.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("refuses non-ecp paths and invalid JSON files", async () => {
-    const { host } = await startLocalHost(tmpdir)
-    const badSuffix = await host.operations.retrieve({ type: "execution", path: path.join(tmpdir, "x.json") })
-    expect(badSuffix.ok).toBe(false)
-    const badJson = path.join(tmpdir, "bad.ecp.json")
-    writeFileSync(badJson, "{")
-    const loadFail = await host.operations.retrieve({ type: "execution", path: badJson })
-    expect(loadFail.ok).toBe(false)
-    if (!loadFail.ok) expect(loadFail.error.code).toBe("ECP_EXECUTION_LOAD")
-    const listScripts = await host.operations.retrieve({
-      type: "execution",
-      filter: { dir: tmpdir },
-      include: ["scripts"],
-    })
-    expect(listScripts.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("round-trips retrieve by path", async () => {
-    const { host } = await startLocalHost(tmpdir)
-    const got = await host.operations.retrieve({ type: "execution", path: execFile })
-    expect(got.ok).toBe(true)
-    if (!got.ok || !("item" in got.data)) throw new Error("expected item")
-    const item = got.data.item as { id?: string; path?: string; version: string; issues: unknown[]; warnings: unknown[] }
-    expect(item.path).toBe(execFile)
-    expect(item.id).toBeUndefined()
-    expect(typeof item.version).toBe("string")
-    expect(item.version).toHaveLength(64)
-    expect(item.issues).toBeDefined()
-    expect(item.warnings).toBeDefined()
-    await host.stop()
-  })
-
-  it("updates by path with string ifVersion and preserves key order", async () => {
-    const { host } = await startLocalHost(tmpdir)
-    const first = await host.operations.retrieve({ type: "execution", path: execFile })
-    if (!first.ok || !("item" in first.data)) throw new Error("retrieve")
-    const version = (first.data.item as { version: string }).version
+    const access = workingCopies(host)
+    const first = await access.read({ path: file })
+    if (!first.ok) throw new Error("read")
     const reordered = {
       version: "2.0" as const,
       schema: "@executioncontrolprotocol.execution" as const,
       steps: echo.steps,
       execution: { id: "echo", label: "Echo updated" },
     }
-    const updated = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: execFile,
-      ifVersion: version,
-      object: reordered,
-    })
-    expect(updated.ok).toBe(true)
-    if (!updated.ok) throw new Error("commit")
-    expect(typeof updated.data.version).toBe("string")
-    const onDisk = readFileSync(execFile, "utf8")
+    const written = await access.write({ path: file, ifVersion: first.data.version as string, manifest: reordered })
+    if (!written.ok) throw new Error("write")
+    const onDisk = readFileSync(file, "utf8")
     expect(onDisk.startsWith('{\n  "version"')).toBe(true)
-    expect(onDisk).toContain('"schema"')
-    const second = await host.operations.retrieve({ type: "execution", path: execFile })
-    if (!second.ok || !("item" in second.data)) throw new Error("second retrieve")
-    expect((second.data.item as { version: string }).version).toBe(updated.data.version)
-    await host.stop()
-  })
+    const second = await access.read({ path: file })
+    if (!second.ok) throw new Error("second read")
+    expect(second.data.version).toBe(written.data.version)
 
-  it("refuses stale string ifVersion", async () => {
-    const { host } = await startLocalHost(tmpdir)
-    const got = await host.operations.retrieve({ type: "execution", path: execFile })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
-    const stale = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: execFile,
-      ifVersion: "deadbeef".padEnd(64, "0"),
-      object: echo,
-    })
+    const stale = await access.write({ path: file, ifVersion: "deadbeef".padEnd(64, "0"), manifest: echo })
     expect(stale.ok).toBe(false)
-    if (stale.ok || !stale.error) throw new Error("expected conflict")
-    expect(stale.error.code).toBe("ECP_VERSION_CONFLICT")
-    expect(stale.error.message).toContain(version.slice(0, 8))
-    const okAgain = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: execFile,
-      ifVersion: version,
-      object: echo,
-    })
-    expect(okAgain.ok).toBe(true)
+    if (!stale.ok) expect(stale.error.code).toBe("ECP_VERSION_CONFLICT")
     await host.stop()
   })
 
-  it("keeps strict path commit refusing L2 errors", async () => {
-    const strictPath = path.join(tmpdir, "strict.ecp.json")
-    writeFileSync(strictPath, manifestExecutionText(echo))
-    const { host } = await startLocalHost(tmpdir)
-    const got = await host.operations.retrieve({ type: "execution", path: strictPath })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
-    const strict = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: strictPath,
-      ifVersion: version,
-      object: detachedAside,
-    })
+  it("writes strictly unless draft, and writes scripts under the folder rule", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ecp-wc-draft-"))
+    const file = path.join(dir, "draft.ecp.json")
+    writeFileSync(file, manifestExecutionText(echo))
+    const { host } = await startLocalHost(dir)
+    const access = workingCopies(host)
+    const read = async () => {
+      const got = await access.read({ path: file })
+      if (!got.ok) throw new Error("read")
+      return got.data.version as string
+    }
+    const strict = await access.write({ path: file, ifVersion: await read(), manifest: detachedAside })
     expect(strict.ok).toBe(false)
     if (!strict.ok) expect(strict.error.code).toBe("ECP_MANIFEST_INVALID")
-    await host.stop()
-  })
+    const draft = await access.write({ path: file, ifVersion: await read(), manifest: detachedAside, draft: true })
+    if (!draft.ok) throw new Error("draft")
+    expect(draft.data.issues?.some((issue) => issue.code === "ECP_NODE_DETACHED")).toBe(true)
+    expect((await host.operations.execute({ execution: { path: file }, mode: "validate" })).ok).toBe(false)
 
-  it("stores draft with L2 detached errors and refuses execute", async () => {
-    const draftPath = path.join(tmpdir, "draft.ecp.json")
-    writeFileSync(draftPath, manifestExecutionText(echo))
-    const { host } = await startLocalHost(tmpdir)
-    const got = await host.operations.retrieve({ type: "execution", path: draftPath })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
-    const committed = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: draftPath,
-      ifVersion: version,
-      draft: true,
-      object: detachedAside,
-    })
-    expect(committed.ok).toBe(true)
-    if (!committed.ok) throw new Error("draft commit")
-    expect(committed.data.issues?.some((issue) => issue.code === "ECP_NODE_DETACHED")).toBe(true)
-    const run = await host.operations.execute({ execution: { path: draftPath }, mode: "validate" })
-    expect(run.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("refuses path on memory storage", async () => {
-    const { host } = await startMemoryHost()
-    const got = await host.operations.retrieve({ type: "execution", path: execFile })
-    expect(got.ok).toBe(false)
-    if (got.ok) throw new Error("expected refuse")
-    expect(got.error.code).toBe("ECP_REQUEST_INVALID")
-    const list = await host.operations.retrieve({ type: "execution", filter: { dir: tmpdir } })
-    expect(list.ok).toBe(false)
-    const commitPath = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: execFile,
-      ifVersion: "abc",
-      object: echo,
-    })
-    expect(commitPath.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("deletes a path-addressed file", async () => {
-    const delDir = mkdtempSync(path.join(os.tmpdir(), "ecp-del-"))
-    const exec = path.join(delDir, "gone.ecp.json")
-    writeFileSync(exec, manifestExecutionText(echo))
-    const { host } = await startLocalHost(delDir)
-    const got = await host.operations.retrieve({ type: "execution", path: exec })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
-    const deleted = await host.operations.commit({
-      type: "execution",
-      action: "delete",
-      path: exec,
-      ifVersion: version,
-    })
-    expect(deleted.ok).toBe(true)
-    const missing = await host.operations.retrieve({ type: "execution", path: exec })
-    expect(missing.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("writes script files on path commit", async () => {
-    const scriptDir = path.join(tmpdir, "scripts-case")
-    mkdirSync(scriptDir, { recursive: true })
-    const exec = path.join(scriptDir, "main.ecp.json")
-    writeFileSync(exec, manifestExecutionText(echo))
-    const { host } = await startLocalHost(tmpdir)
-    const first = await host.operations.retrieve({ type: "execution", path: exec })
-    if (!first.ok || !("item" in first.data)) throw new Error("retrieve")
-    const version = (first.data.item as { version: string }).version
-    const committed = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: exec,
-      ifVersion: version,
-      object: echo,
+    const withScript = await access.write({
+      path: file,
+      ifVersion: await read(),
+      manifest: echo,
       scripts: { "helper.js": "export const ok = true\n" },
     })
-    expect(committed.ok).toBe(true)
-    expect(readFileSync(path.join(scriptDir, "helper.js"), "utf8")).toContain("ok")
+    expect(withScript.ok).toBe(true)
+    expect(readFileSync(path.join(dir, "helper.js"), "utf8")).toContain("ok")
+    const escaping = await access.write({
+      path: file,
+      ifVersion: await read(),
+      manifest: echo,
+      scripts: { "../x.js": "bad" },
+    })
+    expect(escaping.ok).toBe(false)
     await host.stop()
   })
 
-  it("rejects include scripts on run retrieve and both id and path", async () => {
-    const { host } = await startMemoryHost()
-    const runBad = await host.operations.retrieve({ type: "run", id: "x", include: ["scripts"] })
-    expect(runBad.ok).toBe(false)
-    const both = await host.operations.retrieve({ type: "execution", id: "a", path: execFile })
-    expect(both.ok).toBe(false)
-    const configDir = await host.operations.retrieve({ type: "config", filter: { dir: tmpdir } })
-    expect(configDir.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("refuses read-only commit types", async () => {
-    const { host } = await startMemoryHost()
-    const bad = await host.operations.commit({ type: "capability" as never, action: "create" })
-    expect(bad.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("refuses id with filter.dir", async () => {
+  it("refuses bad working-copy reads and writes", async () => {
     const { host } = await startLocalHost(tmpdir)
-    const bad = await host.operations.retrieve({ type: "execution", id: "x", filter: { dir: tmpdir } })
-    expect(bad.ok).toBe(false)
+    const access = workingCopies(host)
+    expect((await access.read({ path: path.join(tmpdir, "x.json") })).ok).toBe(false)
+    const missing = await access.read({ path: path.join(tmpdir, "missing.ecp.json") })
+    if (missing.ok) throw new Error("missing")
+    expect(missing.error.code).toBe("ECP_NOT_FOUND")
+    const badJson = path.join(tmpdir, "bad.ecp.json")
+    writeFileSync(badJson, "{")
+    const loadFail = await access.read({ path: badJson })
+    if (loadFail.ok) throw new Error("bad json")
+    expect(loadFail.error.code).toBe("ECP_EXECUTION_LOAD")
+    expect((await access.write({ path: execFile, ifVersion: 1 as never, manifest: echo })).ok).toBe(false)
+    expect((await access.write({ path: execFile, ifVersion: "x", manifest: {} as never })).ok).toBe(false)
+    expect((await access.write({ path: path.join(tmpdir, "x.json"), ifVersion: "x", manifest: echo })).ok).toBe(false)
+    await host.stop()
+
+    const memory = await startMemoryHost()
+    const refused = await workingCopies(memory.host).read({ path: execFile })
+    if (refused.ok) throw new Error("memory")
+    expect(refused.error.code).toBe("ECP_REQUEST_INVALID")
+    expect((await workingCopies(memory.host).write({ path: execFile, ifVersion: "x", manifest: echo })).ok).toBe(false)
+    await memory.host.stop()
+  })
+})
+
+describe("retrieve reads storage only", () => {
+  it("refuses path and keeps filter.dir a file picker", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ecp-retrieve-"))
+    const file = path.join(dir, "flow.ecp.json")
+    writeFileSync(file, manifestExecutionText(echo))
+    const { host } = await startLocalHost(dir)
+    const byPath = await host.operations.retrieve({ type: "execution", path: file } as never)
+    if (byPath.ok) throw new Error("path retrieve")
+    expect(byPath.error.code).toBe("ECP_REQUEST_INVALID")
+    expect(byPath.error.message).toContain("commit { path }")
+    expect((await host.operations.retrieve({ type: "execution", filter: { dir }, query: "x" })).ok).toBe(false)
+    expect((await host.operations.retrieve({ type: "execution", id: "x", filter: { dir } })).ok).toBe(false)
+    expect((await host.operations.retrieve({ type: "execution", filter: { dir }, include: ["scripts"] })).ok).toBe(false)
+    expect((await host.operations.retrieve({ type: "config", filter: { dir } })).ok).toBe(false)
+    expect((await host.operations.retrieve({ type: "run", id: "x", include: ["scripts"] })).ok).toBe(false)
+    const listed = await host.operations.retrieve({ type: "execution", filter: { dir } })
+    if (!listed.ok || !("items" in listed.data)) throw new Error("list")
+    expect(listed.data.items).toEqual([{ path: file }])
     await host.stop()
   })
 
-  it("requires id or path on execution delete", async () => {
+  it("refuses filter.dir on memory storage", async () => {
     const { host } = await startMemoryHost()
-    const del = await host.operations.commit({ type: "execution", action: "delete", ifVersion: 1 })
-    const upd = await host.operations.commit({ type: "execution", action: "update", ifVersion: 1, object: echo })
-    expect(del.ok).toBe(false)
-    expect(upd.ok).toBe(false)
+    expect((await host.operations.retrieve({ type: "execution", filter: { dir: os.tmpdir() } })).ok).toBe(false)
     await host.stop()
   })
+})
 
-  it("refuses path update without body", async () => {
-    const { host } = await startLocalHost(tmpdir)
-    const got = await host.operations.retrieve({ type: "execution", path: execFile })
+describe("commit saves into storage", () => {
+  const scriptedWorkingCopy = (dir: string): string => {
+    mkdirSync(path.join(dir, "scripts"), { recursive: true })
+    writeFileSync(path.join(dir, "scripts", "a.js"), "return 1")
+    const manifest: ExecutionManifest = {
+      ...echo,
+      execution: { id: "ignored-in-file", label: "Brand Flow" },
+      steps: [
+        {
+          id: "s",
+          uses: "@executioncontrolprotocol/test.echo",
+          input: { value: { $script: { lang: "js", path: "scripts/a.js" } } },
+          as: "s",
+        },
+      ],
+    }
+    const file = path.join(dir, "Brand Flow.ecp.json")
+    writeFileSync(file, manifestExecutionText(manifest))
+    return file
+  }
+
+  it("creates a stored execution from a working copy with a storage-assigned id and its scripts", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-path-"))
+    const work = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-src-"))
+    const file = scriptedWorkingCopy(work)
+    const before = readFileSync(file, "utf8")
+    const { host } = await startLocalHost(home)
+
+    const created = await host.operations.commit({ type: "execution", action: "create", path: file })
+    if (!created.ok) throw new Error(JSON.stringify(created.error))
+    const id = created.data.id!
+    expect(id).toMatch(/^brand-flow-[0-9a-f]{8}$/)
+    expect(created.data.version).toBe(1)
+    expect(readFileSync(file, "utf8")).toBe(before)
+
+    const folder = path.join(home, "store", "executions", id)
+    expect(readFileSync(path.join(folder, "scripts", "a.js"), "utf8")).toBe("return 1")
+    const got = await host.operations.retrieve({ type: "execution", id, include: ["scripts"] })
     if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
-    const bad = await host.operations.commit({
+    const item = got.data.item as { manifest: ExecutionManifest; scripts?: Record<string, string> }
+    expect(item.manifest.execution?.id).toBe(id)
+    expect(item.scripts).toEqual({ "scripts/a.js": "return 1" })
+    expect((await host.operations.execute({ execution: { id }, input: {} })).ok).toBe(true)
+
+    // A second create makes a second record: the file carries no link to the first.
+    const again = await host.operations.commit({ type: "execution", action: "create", path: file })
+    if (!again.ok) throw new Error("second create")
+    expect(again.data.id).not.toBe(id)
+
+    // Update from the working copy: the stored folder ends up with exactly the referenced scripts.
+    writeFileSync(path.join(folder, "scripts", "stale.js"), "return 0")
+    writeFileSync(path.join(work, "scripts", "a.js"), "return 2")
+    const updated = await host.operations.commit({ type: "execution", action: "update", id, ifVersion: 1, path: file })
+    if (!updated.ok) throw new Error("update")
+    expect(updated.data.version).toBe(2)
+    expect(readFileSync(path.join(folder, "scripts", "a.js"), "utf8")).toBe("return 2")
+    expect(existsSync(path.join(folder, "scripts", "stale.js"))).toBe(false)
+
+    const deleted = await host.operations.commit({ type: "execution", action: "delete", id, ifVersion: 2 })
+    expect(deleted.ok).toBe(true)
+    expect(existsSync(folder)).toBe(false)
+    await host.stop()
+  })
+
+  it("refuses a working copy whose scripts leave its folder", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-escape-"))
+    const work = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-escape-src-"))
+    const inside = path.join(work, "flow")
+    mkdirSync(inside, { recursive: true })
+    writeFileSync(path.join(work, "outside.js"), "return 1")
+    const file = path.join(inside, "flow.ecp.json")
+    writeFileSync(
+      file,
+      manifestExecutionText({
+        ...echo,
+        steps: [
+          {
+            id: "s",
+            uses: "@executioncontrolprotocol/test.echo",
+            input: { value: { $script: { lang: "js", path: "../outside.js" } } },
+            as: "s",
+          },
+        ],
+      }),
+    )
+    const { host } = await startLocalHost(home)
+    const created = await host.operations.commit({ type: "execution", action: "create", path: file })
+    if (created.ok) throw new Error("escape accepted")
+    expect(created.error.code).toBe("ECP_MANIFEST_INVALID")
+    expect(created.error.issues?.some((issue) => issue.code === "ECP_SCRIPT_INVALID")).toBe(true)
+    await host.stop()
+  })
+
+  it("keeps ids with storage", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-ids-"))
+    const { host } = await startLocalHost(home)
+    const withId = await host.operations.commit({ type: "execution", action: "create", id: "mine", object: echo })
+    if (withId.ok) throw new Error("create with id")
+    expect(withId.error.code).toBe("ECP_REQUEST_INVALID")
+    const unknown = await host.operations.commit({ type: "execution", action: "update", id: "nope", ifVersion: 1, object: echo })
+    if (unknown.ok) throw new Error("unknown id")
+    expect(unknown.error.code).toBe("ECP_NOT_FOUND")
+    const created = await host.operations.commit({ type: "execution", action: "create", object: echo })
+    if (!created.ok) throw new Error("create")
+    expect(created.data.id).toMatch(/^echo-[0-9a-f]{8}$/)
+    const stringVersion = await host.operations.commit({
       type: "execution",
       action: "update",
-      path: execFile,
-      ifVersion: version,
+      id: created.data.id,
+      ifVersion: "1" as never,
+      object: echo,
     })
-    expect(bad.ok).toBe(false)
-    const both = await host.operations.commit({
+    expect(stringVersion.ok).toBe(false)
+    await host.stop()
+  })
+
+  it("takes exactly one source", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-src1-"))
+    const work = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-src1-w-"))
+    const file = scriptedWorkingCopy(work)
+    const { host, storage } = await startLocalHost(home)
+    await storage.putExecution("stored", echo, { create: true })
+    const commit = (input: Record<string, unknown>) =>
+      host.operations.commit({ type: "execution", ...input } as never)
+    expect((await commit({ action: "create" })).ok).toBe(false)
+    expect((await commit({ action: "create", path: file, object: echo })).ok).toBe(false)
+    expect((await commit({ action: "create", patch: [] })).ok).toBe(false)
+    expect((await commit({ action: "update", id: "stored", ifVersion: 1 })).ok).toBe(false)
+    expect((await commit({ action: "update", id: "stored", ifVersion: 1, path: file, object: echo })).ok).toBe(false)
+    expect((await commit({ action: "update", id: "stored", ifVersion: 1, object: echo, patch: [] })).ok).toBe(false)
+    expect((await commit({ action: "create", path: file, scripts: { "a.js": "x" } })).ok).toBe(false)
+    expect((await commit({ action: "delete", id: "stored", ifVersion: 1, path: file })).ok).toBe(false)
+    expect((await commit({ action: "delete", ifVersion: 1 })).ok).toBe(false)
+    expect((await commit({ action: "update", ifVersion: 1, object: echo })).ok).toBe(false)
+    expect((await commit({ action: "create", path: path.join(work, "x.json") })).ok).toBe(false)
+    expect((await host.operations.commit({ type: "config", action: "create", path: file } as never)).ok).toBe(false)
+    const patched = await commit({
+      action: "update",
+      id: "stored",
+      ifVersion: 1,
+      patch: [{ op: "replace", path: "/execution/label", value: "Patched" }],
+    })
+    expect(patched.ok).toBe(true)
+    await host.stop()
+  })
+
+  it("refuses path and scripts on hosts without files", async () => {
+    const { host, storage } = await startMemoryHost()
+    const work = mkdtempSync(path.join(os.tmpdir(), "ecp-commit-mem-"))
+    const file = scriptedWorkingCopy(work)
+    const fromPath = await host.operations.commit({ type: "execution", action: "create", path: file })
+    if (fromPath.ok) throw new Error("memory path")
+    expect(fromPath.error.code).toBe("ECP_REQUEST_INVALID")
+    await storage.putExecution("stored", echo, { create: true })
+    const withScripts = await host.operations.commit({
       type: "execution",
       action: "update",
-      path: execFile,
-      ifVersion: version,
+      id: "stored",
+      ifVersion: 1,
       object: echo,
-      patch: [{ op: "replace", path: "/execution/label", value: "x" }],
+      scripts: { "a.js": "x" },
     })
-    expect(both.ok).toBe(false)
+    expect(withScripts.ok).toBe(false)
     await host.stop()
   })
 
-  it("returns issues on draft create when clean", async () => {
-    const { host } = await startMemoryHost()
-    const created = await host.operations.commit({
-      type: "execution",
-      action: "create",
-      id: "draft-ok",
-      draft: true,
-      object: echo,
-    })
-    expect(created.ok).toBe(true)
-    if (created.ok) expect(created.data.issues).toBeDefined()
-    await host.stop()
-  })
-
-  it("refuses L0 draft commit and updates by patch", async () => {
-    const patchDir = mkdtempSync(path.join(os.tmpdir(), "ecp-patch-"))
-    const exec = path.join(patchDir, "patch.ecp.json")
-    writeFileSync(exec, manifestExecutionText(echo))
-    const { host } = await startLocalHost(patchDir)
-    const got = await host.operations.retrieve({ type: "execution", path: exec })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const version = (got.data.item as { version: string }).version
+  it("keeps draft and read-only rules", async () => {
+    const { host, storage } = await startMemoryHost()
+    expect((await host.operations.commit({ type: "capability" as never, action: "create" })).ok).toBe(false)
+    const draftCreate = await host.operations.commit({ type: "execution", action: "create", draft: true, object: echo })
+    if (!draftCreate.ok) throw new Error("draft create")
+    expect(draftCreate.data.issues).toBeDefined()
     const l0 = await host.operations.commit({
       type: "execution",
       action: "create",
@@ -426,19 +416,17 @@ describe("path-addressed retrieve and commit", () => {
       object: { schema: "wrong", version: "2.0", steps: echo.steps },
     })
     expect(l0.ok).toBe(false)
-    const patched = await host.operations.commit({
+    const l1 = await host.operations.commit({
       type: "execution",
-      action: "update",
-      path: exec,
-      ifVersion: version,
-      patch: [{ op: "replace", path: "/execution/label", value: "Patched" }],
+      action: "create",
+      draft: true,
+      object: {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [{ id: "x", uses: "@missing/cap", input: {}, as: "x" }],
+      },
     })
-    expect(patched.ok).toBe(true)
-    await host.stop()
-  })
-
-  it("refuses draft on config and unknown capability", async () => {
-    const { host, storage } = await startMemoryHost()
+    expect(l1.ok).toBe(false)
     const config = {
       schema: "@executioncontrolprotocol.config",
       version: "1.0",
@@ -453,54 +441,26 @@ describe("path-addressed retrieve and commit", () => {
       type: "config",
       action: "update",
       id: config.id,
-      ifVersion: "1",
+      ifVersion: "1" as never,
       object: config,
     })
     expect(stringVer.ok).toBe(false)
-    const bad = await host.operations.commit({
-      type: "config",
-      action: "create",
-      draft: true,
-      object: {
-        schema: "@executioncontrolprotocol.config",
-        version: "1.0",
-        id: "test/x",
-        plugin: "@executioncontrolprotocol/test",
-        values: {},
-        objectVersion: 1,
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      },
-    })
-    expect(bad.ok).toBe(false)
+    const draftConfig = await host.operations.commit({ type: "config", action: "create", draft: true, object: config })
+    expect(draftConfig.ok).toBe(false)
     await storage.putExecution("del", echo, { create: true })
-    const draftDel = await host.operations.commit({
-      type: "execution",
-      action: "delete",
-      id: "del",
-      ifVersion: 1,
-      draft: true,
-    })
+    const draftDel = await host.operations.commit({ type: "execution", action: "delete", id: "del", ifVersion: 1, draft: true })
     expect(draftDel.ok).toBe(false)
-    const l1 = await host.operations.commit({
-      type: "execution",
-      action: "create",
-      draft: true,
-      object: {
-        schema: "@executioncontrolprotocol.execution",
-        version: "2.0",
-        steps: [{ id: "x", uses: "@missing/cap", input: {}, as: "x" }],
-      },
-    })
-    expect(l1.ok).toBe(false)
     await host.stop()
   })
+})
 
-  it("keeps a stored execution's scripts in its own folder", async () => {
+describe("script folder rule", () => {
+  it("keeps a stored execution's inline scripts in its own folder", async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "ecp-stored-scripts-"))
     const { host } = await startLocalHost(home)
     const scripted: ExecutionManifest = {
       ...echo,
-      execution: { id: "scripted", label: "Scripted" },
+      execution: { label: "Scripted" },
       steps: [
         {
           id: "s",
@@ -516,38 +476,33 @@ describe("path-addressed retrieve and commit", () => {
       object: scripted,
       scripts: { "scripts/a.js": "return 1" },
     })
-    expect(created.ok).toBe(true)
-    const folder = path.join(home, "store", "executions", "scripted")
+    if (!created.ok) throw new Error("create")
+    const id = created.data.id!
+    const folder = path.join(home, "store", "executions", id)
     expect(readFileSync(path.join(folder, "scripts", "a.js"), "utf8")).toBe("return 1")
 
-    const got = await host.operations.retrieve({ type: "execution", id: "scripted", include: ["scripts"] })
+    const got = await host.operations.retrieve({ type: "execution", id, include: ["scripts"] })
     if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
     const item = got.data.item as { scripts?: Record<string, string>; scriptErrors?: unknown; issues: Array<{ code: string }> }
     expect(item.scripts).toEqual({ "scripts/a.js": "return 1" })
     expect(item.scriptErrors).toBeUndefined()
     expect(item.issues.filter((issue) => issue.code === "ECP_SCRIPT_INVALID")).toEqual([])
-
-    const ran = await host.operations.execute({ execution: { id: "scripted" }, input: {} })
-    expect(ran.ok).toBe(true)
+    expect((await host.operations.execute({ execution: { id }, input: {} })).ok).toBe(true)
 
     const escaping = await host.operations.commit({
       type: "execution",
       action: "update",
-      id: "scripted",
+      id,
       ifVersion: 1,
       object: scripted,
       scripts: { "../other/a.js": "return 2" },
     })
-    expect(escaping.ok).toBe(false)
-    if (!escaping.ok) expect(escaping.error.code).toBe("ECP_REQUEST_INVALID")
-
-    const deleted = await host.operations.commit({ type: "execution", action: "delete", id: "scripted", ifVersion: 1 })
-    expect(deleted.ok).toBe(true)
-    expect(existsSync(folder)).toBe(false)
+    if (escaping.ok) throw new Error("escape")
+    expect(escaping.error.code).toBe("ECP_REQUEST_INVALID")
     await host.stop()
   })
 
-  it("refuses scripts outside the execution folder in validation, execution and retrieve", async () => {
+  it("refuses scripts outside the execution folder in validation, execution and reads", async () => {
     const base = mkdtempSync(path.join(os.tmpdir(), "ecp-script-escape-"))
     const inside = path.join(base, "flow")
     mkdirSync(inside, { recursive: true })
@@ -574,25 +529,15 @@ describe("path-addressed retrieve and commit", () => {
     writeFileSync(exec, manifestExecutionText(manifest))
     const { host } = await startLocalHost(base)
 
-    const got = await host.operations.retrieve({ type: "execution", path: exec, include: ["scripts"] })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const item = got.data.item as {
-      scripts?: Record<string, string>
-      scriptErrors?: Record<string, string>
-      issues: Array<{ code: string; message: string }>
-    }
-    expect(item.scripts).toEqual({ "ok.js": "return 2" })
-    expect(item.scriptErrors?.["../outside.js"]).toContain("leaves the execution folder")
-    const issue = item.issues.find((entry) => entry.code === "ECP_SCRIPT_INVALID")
-    expect(issue?.message).toBe(item.scriptErrors?.["../outside.js"])
+    const got = await workingCopies(host).read({ path: exec, include: ["scripts"] })
+    if (!got.ok) throw new Error("read")
+    expect(got.data.scripts).toEqual({ "ok.js": "return 2" })
+    expect(got.data.scriptErrors?.["../outside.js"]).toContain("leaves the execution folder")
+    const issue = got.data.issues.find((entry) => entry.code === "ECP_SCRIPT_INVALID")
+    expect(issue?.message).toBe(got.data.scriptErrors?.["../outside.js"])
 
-    const ran = await host.operations.execute({ execution: { path: exec }, input: {} })
-    expect(ran.ok).toBe(false)
-
-    const inline = await host.operations.execute({
-      execution: { ...manifest, steps: [manifest.steps[1]!] },
-      input: {},
-    })
+    expect((await host.operations.execute({ execution: { path: exec }, input: {} })).ok).toBe(false)
+    const inline = await host.operations.execute({ execution: { ...manifest, steps: [manifest.steps[1]!] }, input: {} })
     expect(inline.ok).toBe(false)
     await host.stop()
   })
@@ -621,56 +566,11 @@ describe("path-addressed retrieve and commit", () => {
     const exec = path.join(inside, "flow.ecp.json")
     writeFileSync(exec, manifestExecutionText(manifest))
     const { host } = await startLocalHost(base)
-    const got = await host.operations.retrieve({ type: "execution", path: exec, include: ["scripts"] })
-    if (!got.ok || !("item" in got.data)) throw new Error("retrieve")
-    const item = got.data.item as { scriptErrors?: Record<string, string>; issues: Array<{ code: string }> }
-    expect(item.scriptErrors?.["link.js"]).toContain("links outside the execution folder")
-    expect(item.issues.some((entry) => entry.code === "ECP_SCRIPT_INVALID")).toBe(true)
-    const ran = await host.operations.execute({ execution: { path: exec }, input: {} })
-    expect(ran.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("refuses scripts on stored id commit when the host keeps no files", async () => {
-    const { host, storage } = await startMemoryHost()
-    await storage.putExecution("stored", echo, { create: true })
-    const bad = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      id: "stored",
-      ifVersion: 1,
-      object: echo,
-      scripts: { "a.js": "x" },
-    })
-    expect(bad.ok).toBe(false)
-    await host.stop()
-  })
-
-  it("refuses create with path and mixed id versions", async () => {
-    const { host } = await startMemoryHost()
-    const create = await host.operations.commit({
-      type: "execution",
-      action: "create",
-      path: execFile,
-      object: echo,
-    })
-    expect(create.ok).toBe(false)
-    const badId = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      id: "x",
-      ifVersion: "1",
-      object: echo,
-    })
-    expect(badId.ok).toBe(false)
-    const badPath = await host.operations.commit({
-      type: "execution",
-      action: "update",
-      path: execFile,
-      ifVersion: 1,
-      object: echo,
-    })
-    expect(badPath.ok).toBe(false)
+    const got = await workingCopies(host).read({ path: exec, include: ["scripts"] })
+    if (!got.ok) throw new Error("read")
+    expect(got.data.scriptErrors?.["link.js"]).toContain("links outside the execution folder")
+    expect(got.data.issues.some((entry) => entry.code === "ECP_SCRIPT_INVALID")).toBe(true)
+    expect((await host.operations.execute({ execution: { path: exec }, input: {} })).ok).toBe(false)
     await host.stop()
   })
 })
@@ -703,9 +603,9 @@ describe("filter.dir listing", () => {
     const listed = await host.operations.retrieve({ type: "execution", filter: { dir: root } })
     expect(listed.ok).toBe(true)
     if (!listed.ok || !("items" in listed.data)) throw new Error("list")
-    const items = listed.data.items as Array<{ path: string; version: string }>
+    const items = listed.data.items as Array<{ path: string }>
     expect(items.some((row) => row.path.endsWith("one.ecp.json"))).toBe(true)
-    expect(items.every((row) => typeof row.version === "string")).toBe(true)
+    expect(items.every((row) => Object.keys(row).join() === "path")).toBe(true)
     await host.stop()
   })
 })

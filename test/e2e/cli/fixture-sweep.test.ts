@@ -133,7 +133,7 @@ describe("invalid and valid manifest CLI + MCP sweep (F5)", () => {
 
       const schemaEnv = path.join(invalidDir, "schema-env.ecp.json")
       const commit = await runEcp(
-        ["commit", "--type", "execution", "--action", "create", "--id", "schema-env-sweep", "--object", `@${schemaEnv}`, "--json"],
+        ["commit", "--type", "execution", "--action", "create", "--object", `@${schemaEnv}`, "--json"],
         { env },
       )
       expect(commit.code).toBe(2)

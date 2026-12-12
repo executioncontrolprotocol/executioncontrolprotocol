@@ -287,10 +287,11 @@ describe("cli e2e commands", () => {
       })}\n`,
     )
     const create = await runEcp(
-      ["commit", "--type", "execution", "--action", "create", "--id", "patch-me", "--object", `@${objectPath}`, "--json"],
+      ["commit", "--type", "execution", "--action", "create", "--object", `@${objectPath}`, "--json"],
       { env },
     )
     expect(create.code).toBe(0)
+    const patchId = parseJsonStdout<{ data: { id: string } }>(create.stdout).data.id
 
     const patchPath = path.join(home, "patch.json")
     writeFileSync(
@@ -305,7 +306,7 @@ describe("cli e2e commands", () => {
         "--action",
         "update",
         "--id",
-        "patch-me",
+        patchId,
         "--if-version",
         "1",
         "--patch",
@@ -325,7 +326,7 @@ describe("cli e2e commands", () => {
         "--action",
         "update",
         "--id",
-        "patch-me",
+        patchId,
         "--if-version",
         "1",
         "--object",
@@ -339,7 +340,7 @@ describe("cli e2e commands", () => {
       "ECP_VERSION_CONFLICT",
     )
 
-    const byId = await runEcp(["execute", "patch-me", "--json"], { env })
+    const byId = await runEcp(["execute", patchId, "--json"], { env })
     expect(byId.code).toBe(0)
     const run = parseJsonStdout<{ ok: boolean; data: { result?: { out?: { echo?: string } } } }>(byId.stdout)
     expect(run.data.result?.out?.echo).toBe("v2")

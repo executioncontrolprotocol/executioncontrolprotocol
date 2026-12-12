@@ -12,7 +12,6 @@ export function resolveRetrievePaths(input: RetrieveInput, cwd: string): Retriev
       : input.filter
   return {
     ...input,
-    path: input.path ? resolveAgainst(cwd, input.path) : undefined,
     filter,
     output: input.output?.path ? { path: resolveAgainst(cwd, input.output.path) } : input.output,
   }

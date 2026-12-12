@@ -78,16 +78,17 @@ describe("document-state", () => {
     expect(patch.versionConflictNote).toBeUndefined()
   })
 
-  it("executionUpdateInput for path sends path, string ifVersion, and draft", () => {
-    const input = executionUpdateInput({ kind: "path", path: "/d/a.ecp.json" }, manifest, "v".repeat(64))
-    expect(input).toMatchObject({
-      type: "execution",
-      action: "update",
+  it("executionUpdateInput for path is a working-copy write, not a commit", () => {
+    const input = executionUpdateInput({ kind: "path", path: "/d/a.ecp.json" }, manifest, "v".repeat(64), { "a.js": "x" })
+    expect(input).toEqual({
       path: "/d/a.ecp.json",
+      manifest,
       ifVersion: "v".repeat(64),
       draft: true,
+      scripts: { "a.js": "x" },
     })
-    expect(input).not.toHaveProperty("id")
+    expect(isExecutionUpdateRefusal(input)).toBe(false)
+    expect(input).not.toHaveProperty("type")
   })
 
   it("executionUpdateInput without version refuses", () => {

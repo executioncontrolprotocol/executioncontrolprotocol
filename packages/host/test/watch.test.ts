@@ -1,4 +1,5 @@
 import { request as httpRequest } from "node:http"
+import { writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -195,4 +196,71 @@ describe("GET /v1/watch", () => {
     expect(res.status).toBe(400)
     await host.stop()
   })
+
+  it("streams a change when a stored execution's script file is edited by hand", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "ecp-watch-stored-script-"))
+    const token = generateHostToken()
+    const host = await createLocalHost({ home, mode: "server", port: 0, token, extraPlugins: [pluginTestRoot] })
+    const created = await host.operations.commit({
+      type: "execution",
+      action: "create",
+      object: {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [
+          {
+            id: "s",
+            uses: "@executioncontrolprotocol/test.echo",
+            input: { value: { $script: { lang: "js", path: "scripts/a.js" } } },
+            as: "s",
+          },
+        ],
+      },
+      scripts: { "scripts/a.js": "return 1" },
+    })
+    if (!created.ok) throw new Error("create")
+    const id = created.data.id!
+    const scriptFile = path.join(home, "store", "executions", id, "scripts", "a.js")
+    const port = Number(new URL(host.url!).port)
+    const chunks: string[] = []
+    let edited = false
+    await new Promise<void>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: `/v1/watch?id=${encodeURIComponent(id)}&types=execution`,
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}`, Host: `127.0.0.1:${port}`, Accept: "text/event-stream" },
+        },
+        (res) => {
+          res.setEncoding("utf8")
+          res.on("data", (chunk: string) => {
+            chunks.push(chunk)
+            const body = chunks.join("")
+            if (body.includes(": connected") && !edited) {
+              edited = true
+              setTimeout(() => writeFileSync(scriptFile, "return 2"), 300)
+            }
+            if (body.includes(`"id":"${id}"`)) {
+              req.destroy()
+              resolve()
+            }
+          })
+          res.on("error", reject)
+        },
+      )
+      req.on("error", (error) => {
+        if ((error as NodeJS.ErrnoException).code === "ECONNRESET") resolve()
+        else reject(error)
+      })
+      req.end()
+      setTimeout(() => {
+        req.destroy()
+        resolve()
+      }, 8_000)
+    })
+    expect(chunks.join("")).toContain(`"id":"${id}"`)
+    await host.stop()
+  }, 15_000)
 })

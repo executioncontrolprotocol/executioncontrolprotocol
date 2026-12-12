@@ -153,7 +153,7 @@ export function useExecutionEditor(
       return
     }
     try {
-      const response = await client.commit(input)
+      const response = await client.saveExecution(input)
       const outcome = interpretCommitResponse(response)
       const current = sessionRef.current
       if (!current) {
@@ -166,11 +166,7 @@ export function useExecutionEditor(
           setConflictReplaying(true)
           let item: ExecutionItem | undefined
           try {
-            const retrieved = await client.retrieve(
-              source.kind === "path"
-                ? { type: "execution", path: source.path }
-                : { type: "execution", id: source.id },
-            )
+            const retrieved = await client.openExecution(source)
             if (retrieved.ok && retrieved.data.type === "execution" && "item" in retrieved.data) {
               item = retrieved.data.item as ExecutionItem
             }

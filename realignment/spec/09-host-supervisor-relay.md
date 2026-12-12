@@ -98,7 +98,9 @@ with `host.json` on clean and idle stop.
 | `POST /v1/retrieve` | token | `RetrieveInput` → envelope |
 | `POST /v1/execute` | token | `ExecuteInput` → envelope |
 | `POST /v1/commit` | token | `CommitInput` → envelope |
-| `GET /v1/watch?types=run,execution,config&runId=…&id=…&path=…` | token | Server-sent events stream; `id` and `path` are the execution address from 06, at most one of them; `path` watches that file and every script file it references inside its folder (`script.path` on steps and `if`, `$script.path`); `id` watches that stored execution; also storage changes and run events (04); heartbeat comment every 15 s. A path on a host with no paths is `ECP_REQUEST_INVALID` |
+| `GET /v1/watch?types=run,execution,config&runId=…&id=…&path=…` | token | Server-sent events stream; at most one of `id` (a stored execution) and `path` (a working copy, 06); either way one watcher follows the manifest file and every script file it references inside its folder (`script.path` on steps and `if`, `$script.path`), re-reading the set after each change, and never a whole folder; also storage changes and run events (04); heartbeat comment every 15 s. A path on a host with no paths is `ECP_REQUEST_INVALID` |
+| `GET /v1/working-copy?path=…&include=scripts` | token | App only (not an operation; not on MCP or the CLI). Reads a working copy: `{ path, version, manifest, issues, warnings, updatedAt, scripts?, scriptErrors? }` with `version` an opaque string over the file and its referenced scripts. `path` must be absolute and end with `.ecp.json` |
+| `PUT /v1/working-copy` | token | App only. Body `{ path, ifVersion, manifest, scripts?, draft? }`: writes that `.ecp.json` and only script keys that pass the script folder rule (02); stale `ifVersion` → `ECP_VERSION_CONFLICT`; returns `{ version, warnings, issues? }`. Saving a working copy into storage is `commit { path }` (06) |
 | `POST /v1/admin/drain` | token | `{ timeoutMs }` → `{ interrupted: [runIds] }` |
 | `POST /v1/admin/shutdown` | token | `{}` → `{}` then exit |
 | `GET /app/*` | none for the static bundle; the App's API calls need the token | Prebuilt App |
@@ -121,12 +123,13 @@ with `host.json` on clean and idle stop.
   (`@modelcontextprotocol/sdk`, server name `ecp`, version = package version) with exactly three
   tools: `retrieve`, `execute`, `commit`. No resources, prompts or other tools.
 - Tool `inputSchema` = the operation input schemas from `protocol` (06). Those schemas include
-  execution `path` on `retrieve` and `commit`, `draft` and `scripts` on `commit`, and
-  `filter.dir` plus `include: ["scripts"]` on `retrieve`. The `execution` field allows an inline
+  `path` (a working copy to save), `draft` and `scripts` on `commit`, and `filter.dir` plus
+  `include: ["scripts"]` on `retrieve` (which has no `path`: it reads storage only). The `execution` field allows an inline
   manifest (base schema, not plugin-aware), `{ id }`, `{ path }`, `{ id, patch }`.
 - **Tool descriptions** (normative content, wording may be tightened): what the tool does;
   that `retrieve` is how to discover capabilities and their `accepts`/`returns`; the fix loop
-  (`execute` with `mode: "validate"`, read `issues`, fix, repeat); prefer `path` for local files;
+  (`execute` with `mode: "validate"`, read `issues`, fix, repeat); prefer `path` for local files
+  (`execute { path }` runs a working copy, `commit { path }` saves it with its scripts);
   `output.path` for large results; secrets are never passed through these tools (use
   `ecp config secrets set` and config objects).
 - **Host discovery per call:** read `host.json`; `GET /v1/health`. Missing or failing → run

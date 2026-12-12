@@ -7,6 +7,7 @@ export const RETRIEVE_DESCRIPTION = [
   "Use retrieve to discover capabilities and their accepts/returns schemas before calling execute.",
   "For type schema, the default item is the root execution.schema.json path; include [\"document\"] inlines JSON up to 256 KiB; use output.path for large plugin schemas.",
   "Prefer id for an exact capability or object; use query/filter/limit for lists (not for type schema).",
+  "Executions are read from storage by id; a local *.ecp.json file is a working copy: run it with execute { path } and save it with commit { path }.",
   "Secrets are never returned; configure secrets with `ecp config secrets set` and config objects, not through MCP.",
 ].join(" ")
 
@@ -27,7 +28,8 @@ export const EXECUTE_DESCRIPTION = [
  * @category MCP
  */
 export const COMMIT_DESCRIPTION = [
-  "Create, update, or delete a stored execution or config on the local host.",
-  "Use ifVersion on updates to avoid overwriting concurrent changes.",
+  "Create, update, or delete a stored execution or config on the local host. Commit writes to storage only, never to a file.",
+  "To save a local *.ecp.json working copy, pass its path: the host reads it and every script it references, nothing is inlined.",
+  "Execution create takes no id: storage assigns one and returns it; update and delete need that id and the stored integer ifVersion.",
   "Secrets are never passed through this tool — store values with `ecp config secrets set` and reference them from config objects.",
 ].join(" ")
