@@ -46,13 +46,26 @@ function refuse(code: string, message: string, extra: Record<string, unknown> = 
   return { ok: false, error: { code, message, ...extra } }
 }
 
+const MAX_ERROR_CHARS = 1000
+
 function errorText(dumped: unknown): string {
-  if (typeof dumped === "string") return dumped
-  if (dumped && typeof dumped === "object" && "message" in dumped) {
-    const message = (dumped as { message?: unknown }).message
-    if (typeof message === "string" && message.length > 0) return message
-  }
-  return "Script failed."
+  let text: string
+  if (typeof dumped === "string") text = dumped
+  else if (dumped && typeof dumped === "object") {
+    const { name, message, stack } = dumped as { name?: unknown; message?: unknown; stack?: unknown }
+    if (typeof message === "string" && message.length > 0) {
+      const head = typeof name === "string" && name.length > 0 ? `${name}: ${message}` : message
+      const where = typeof stack === "string" ? stack.split("\n").filter((line) => line.trim()).slice(0, 3).join(" | ") : ""
+      text = where ? `${head} (${where.trim()})` : head
+    } else {
+      try {
+        text = `Script threw ${JSON.stringify(dumped)}`
+      } catch {
+        text = "Script failed."
+      }
+    }
+  } else text = dumped === undefined ? "Script failed." : `Script threw ${String(dumped)}`
+  return text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS)}...` : text
 }
 
 function classifyFailure(message: string, limits: CodeLimits): OperationResponse<never> {
@@ -261,12 +274,24 @@ export function createCodeOperation(retrieve: RetrieveFn, options: Partial<CodeL
       })
       return envelope
     }
-    const results: unknown[] = []
-    for (const read of readInputs as RetrieveInput[]) results.push(await logged(read))
-    modulePromise ??= getQuickJS()
-    const module = await modulePromise
-    const outcome = await runScript(module, input.script, results, limits, logged)
-    if (!outcome.ok) return outcome
-    return { ok: true, data: { value: outcome.data, hostCalls, durationMs: Date.now() - started } }
+    const withContext = (failure: OperationResponse<never>): OperationResponse<never> => {
+      if (failure.ok) return failure
+      const failed = hostCalls.filter((call) => !call.ok).length
+      const note = `Host calls before the failure: ${hostCalls.length}${failed ? ` (${failed} failed)` : ""}; ${Date.now() - started} ms elapsed.`
+      return { ok: false, error: { ...failure.error, suggestions: [...(failure.error.suggestions ?? []), note] } }
+    }
+    try {
+      const results: unknown[] = []
+      for (const read of readInputs as RetrieveInput[]) results.push(await logged(read))
+      modulePromise ??= getQuickJS()
+      const module = await modulePromise
+      const outcome = await runScript(module, input.script, results, limits, logged)
+      if (!outcome.ok) return withContext(outcome)
+      return { ok: true, data: { value: outcome.data, hostCalls, durationMs: Date.now() - started } }
+    } catch (error) {
+      return withContext(
+        refuse("ECP_CODE_FAILED", `Code mode failed before the script finished: ${errorText(error instanceof Error ? { name: error.name, message: error.message } : error)}`),
+      )
+    }
   }
 }

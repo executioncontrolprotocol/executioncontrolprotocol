@@ -111,6 +111,29 @@ describe("code operation", () => {
     expect(wall).toMatchObject({ ok: false, error: { code: "ECP_CODE_TIMEOUT" } })
   })
 
+  it("reports every failure as an envelope with context", async () => {
+    const boom = (): Promise<OperationResponse<RetrieveData>> => Promise.reject(new Error("host exploded"))
+    const pre = await createCodeOperation(boom)({ script: "return 1", reads: [{ type: "run" }] })
+    expect(pre).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    if (!pre.ok) expect(pre.error.message).toMatch(/host exploded/)
+    const inside = await createCodeOperation(boom)({ script: "return await ecp.retrieve({ type: 'run' })" })
+    expect(inside).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    if (!inside.ok) expect(inside.error.message).toMatch(/host exploded/)
+    const thrown = await createCodeOperation(retrieve)({
+      script: "await ecp.retrieve({ type: 'run' }); throw { reason: 'custom' }",
+    })
+    expect(thrown).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    if (!thrown.ok) {
+      expect(thrown.error.message).toMatch(/custom/)
+      expect(thrown.error.suggestions?.join(" ")).toMatch(/Host calls before the failure: 1/)
+    }
+    const syntax = await createCodeOperation(retrieve)({ script: "return (" })
+    expect(syntax).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    if (!syntax.ok) expect(syntax.error.message).toMatch(/SyntaxError/)
+    const typeError = await createCodeOperation(retrieve)({ script: "return null.x" })
+    if (!typeError.ok) expect(typeError.error.message).toMatch(/TypeError/)
+  })
+
   it("reports script errors with the thrown message", async () => {
     const out = await createCodeOperation(retrieve)({ script: "throw new Error('boom')" })
     expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })

@@ -1,0 +1,5 @@
+---
+"@executioncontrolprotocol/code-sandbox": patch
+---
+
+Code mode reports every failure to the agent as an envelope: host faults and internal errors no longer escape as unhandled rejections, thrown non-Error values and syntax errors are described, script errors carry the error name and the top stack frames, and failures add the number of host calls made and the elapsed time.
