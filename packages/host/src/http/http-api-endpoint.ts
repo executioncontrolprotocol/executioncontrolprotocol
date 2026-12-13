@@ -2,7 +2,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
-import { createCodeOperation, type CodeInput } from "@executioncontrolprotocol/code-sandbox"
+import {
+  createCodeApprovals,
+  createCodeOperation,
+  type CodeInput,
+  type CodeLimits,
+  type CodeTier,
+} from "@executioncontrolprotocol/code-sandbox"
 import { createWorkingCopyAccess, type Operations, type ServiceContext, type WorkingCopyAccess } from "@executioncontrolprotocol/engine"
 import { readRunArtifactForHttp } from "@executioncontrolprotocol/local"
 import {
@@ -47,6 +53,10 @@ export interface HttpApiEndpointOptions {
   exitOnShutdown?: boolean
   /** Absolute path to the App `dist/web` bundle. Resolved automatically when omitted. */
   appRoot?: string
+  /** Highest code-mode tier agents may ask for (0 retrieve, 1 commit, 2 execute). Default 0. */
+  codeMaxTier?: CodeTier
+  /** Code-mode limit overrides. */
+  codeLimits?: Partial<CodeLimits>
 }
 
 type HealthStatus = "starting" | "ok" | "draining"
@@ -63,6 +73,9 @@ export class HttpApiEndpoint implements Endpoint {
   private readonly preferredPort: number
   private readonly exitOnShutdown: boolean
   private readonly appRoot: string | undefined
+  private readonly codeMaxTier: CodeTier
+  private readonly codeLimits: Partial<CodeLimits>
+  private readonly codeApprovals = createCodeApprovals()
   private server: Server | undefined
   private operations: Operations | undefined
   private workingCopyAccess: WorkingCopyAccess | undefined
@@ -89,6 +102,8 @@ export class HttpApiEndpoint implements Endpoint {
     this.preferredPort = opts.port ?? 0
     this.exitOnShutdown = opts.exitOnShutdown === true
     this.appRoot = resolveAppRoot(opts.appRoot)
+    this.codeMaxTier = opts.codeMaxTier ?? 0
+    this.codeLimits = opts.codeLimits ?? {}
   }
 
   /** Attach the host operations facade after the environment is ready. */
@@ -248,9 +263,40 @@ export class HttpApiEndpoint implements Endpoint {
           this.writeJson(res, body.status, body.envelope)
           return
         }
-        const retrieve = (read: RetrieveInput) => this.ops().retrieve(read)
-        const envelope = await createCodeOperation(retrieve)(body.value as CodeInput)
+        const ops = this.ops()
+        const envelope = await createCodeOperation(
+          {
+            retrieve: (read: RetrieveInput) => ops.retrieve(read),
+            commit: (input: CommitInput) => ops.commit(input),
+            execute: (input: ExecuteInput) => ops.execute(input),
+            approvals: this.codeApprovals,
+            maxTier: this.codeMaxTier,
+          },
+          this.codeLimits,
+        )(body.value as CodeInput)
         this.writeJson(res, statusForEnvelope(envelope), envelope)
+        return
+      }
+      if (method === "GET" && pathName === "/v1/code/approvals") {
+        this.writeJson(res, 200, { ok: true, data: { approvals: this.codeApprovals.list() } })
+        return
+      }
+      if (method === "POST" && pathName === "/v1/code/approvals") {
+        const body = await readJsonBody(req)
+        if (!body.ok) {
+          this.writeJson(res, body.status, body.envelope)
+          return
+        }
+        const { id, decision } = (body.value ?? {}) as { id?: unknown; decision?: unknown }
+        if (typeof id !== "string" || (decision !== "approve" && decision !== "deny")) {
+          this.writeJson(res, 400, refuse("ECP_REQUEST_INVALID", "Body must be { id, decision: 'approve' | 'deny' }."))
+          return
+        }
+        const changed = decision === "approve" ? this.codeApprovals.approve(id) : this.codeApprovals.deny(id)
+        const answer: OperationResponse<unknown> = changed
+          ? { ok: true, data: { id, status: decision === "approve" ? "approved" : "denied" } }
+          : refuse("ECP_NOT_FOUND", `No pending code approval ${id}; it may have expired or been decided.`)
+        this.writeJson(res, statusForEnvelope(answer), answer)
         return
       }
       if (method === "GET" && pathName === "/v1/watch") {

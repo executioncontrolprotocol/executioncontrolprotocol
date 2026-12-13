@@ -3,4 +3,18 @@
  * @category Code mode
  */
 export { createCodeOperation, DEFAULT_CODE_LIMITS } from "./sandbox.js"
-export type { CodeData, CodeHostCall, CodeInput, CodeLimits, CodeOperation, RetrieveFn } from "./types.js"
+export { createCodeApprovals } from "./approvals.js"
+export type { CodeApprovalRecord, CodeApprovalStore } from "./approvals.js"
+export type {
+  CodeApprovals,
+  CodeData,
+  CodeHost,
+  CodeHostCall,
+  CodeInput,
+  CodeLimits,
+  CodeOperation,
+  CodeTier,
+  CommitFn,
+  ExecuteFn,
+  RetrieveFn,
+} from "./types.js"

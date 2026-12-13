@@ -37,6 +37,13 @@ describe("code mode boundary", () => {
     }
   })
 
+  it("code-sandbox has no path to secrets", () => {
+    for (const file of sources(path.join(root, "packages/code-sandbox/src"))) {
+      const text = readFileSync(file, "utf8").replace(/^\s*(\*|\/\/|\/\*).*$/gm, "")
+      expect(text, file).not.toMatch(/SecretsProvider|Secrets\b|\$secret|\$env|process\.env/)
+    }
+  })
+
   it("the execution manifest schema names nothing about code mode", () => {
     const text = readFileSync(path.join(root, "packages/protocol/schemas/execution.base.schema.json"), "utf8")
     expect(text).not.toMatch(/code[-_ ]?mode|code-sandbox/i)

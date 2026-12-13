@@ -1,4 +1,9 @@
-import { createCodeOperation, type CodeData, type CodeInput } from "@executioncontrolprotocol/code-sandbox"
+import {
+  createCodeOperation,
+  type CodeApprovalRecord,
+  type CodeData,
+  type CodeInput,
+} from "@executioncontrolprotocol/code-sandbox"
 import { spawn } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -29,8 +34,12 @@ export interface OpsHandle {
   execute(input: ExecuteInput): Promise<OperationResponse<ExecuteData>>
   /** Run commit. */
   commit(input: CommitInput): Promise<OperationResponse<CommitData>>
-  /** Run code mode (tier 0: reads only). */
+  /** Run code mode. Tiers above 0 need a warm host with a ceiling and an approval. */
   code(input: CodeInput): Promise<OperationResponse<CodeData>>
+  /** List code-mode approvals. Warm host only. */
+  codeApprovals?(): Promise<OperationResponse<{ approvals: CodeApprovalRecord[] }>>
+  /** Approve or deny a code-mode request. Warm host only. */
+  decideCodeApproval?(id: string, decision: "approve" | "deny"): Promise<OperationResponse<{ id: string; status: string }>>
   /** Release in-process resources. */
   close(): Promise<void>
   /** Bound host URL when warm. */
@@ -207,6 +216,8 @@ async function tryWarm(home: string, waitMs = HEALTH_BUDGET_MS): Promise<OpsHand
         execute: (input) => client.execute(input),
         commit: (input) => client.commit(input),
         code: (input) => client.code(input),
+        codeApprovals: () => client.codeApprovals(),
+        decideCodeApproval: (id, decision) => client.decideCodeApproval(id, decision),
         close: async () => undefined,
         url: baseUrl,
         token: file.token,
@@ -226,6 +237,8 @@ async function tryWarm(home: string, waitMs = HEALTH_BUDGET_MS): Promise<OpsHand
             execute: (input) => client.execute(input),
             commit: (input) => client.commit(input),
             code: (input) => client.code(input),
+        codeApprovals: () => client.codeApprovals(),
+        decideCodeApproval: (id, decision) => client.decideCodeApproval(id, decision),
             close: async () => undefined,
             url: baseUrl,
             token: file.token,
@@ -247,7 +260,7 @@ function wrapInProcess(host: LocalHost): OpsHandle {
     retrieve: (input) => host.operations.retrieve(input),
     execute: (input) => host.operations.execute(input),
     commit: (input) => host.operations.commit(input),
-    code: createCodeOperation((read) => host.operations.retrieve(read)),
+    code: createCodeOperation({ retrieve: (read) => host.operations.retrieve(read) }),
     close: () => host.stop(),
   }
 }

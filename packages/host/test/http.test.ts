@@ -75,6 +75,48 @@ describe("HttpApiEndpoint", () => {
     expect(invalid.status).toBe(400)
   })
 
+  it("gates code-mode tiers behind the host ceiling and a person's approval", async () => {
+    await start()
+    const refused = await new HostClient(baseUrl, token).code({ script: "return 1", tier: 1 })
+    expect(refused).toMatchObject({ ok: false, error: { code: "ECP_CODE_TIER_DISABLED" } })
+    await host?.stop()
+    host = await createLocalHost({
+      home: await mkdtemp(path.join(os.tmpdir(), "ecp-http-code-")),
+      mode: "server",
+      port: 0,
+      token,
+      extraPlugins: [pluginTestRoot],
+      codeMaxTier: 2,
+      codeLimits: { maxExecutes: 3 },
+    })
+    const client = new HostClient(host.url!, token)
+    const script = `
+      const made = await ecp.commit({ type: 'execution', action: 'create', object: {
+        schema: '@executioncontrolprotocol.execution', version: '2.0',
+        steps: [{ id: 'echo', uses: '@executioncontrolprotocol/test.echo', input: { value: 'x' }, as: 'out' }] } })
+      if (!made.ok) return made.error.code
+      const run = await ecp.execute({ execution: { id: made.data.id } })
+      return run.ok ? run.data.status : run.error.code`
+    const first = await client.code({ script, tier: 2 })
+    expect(first).toMatchObject({ ok: false, error: { code: "ECP_CODE_APPROVAL_REQUIRED" } })
+    const id = (first as unknown as { error: { approvalId: string } }).error.approvalId
+    const listed = await client.codeApprovals()
+    expect(listed).toMatchObject({ ok: true, data: { approvals: [{ id, tier: 2, status: "pending" }] } })
+    expect(await client.decideCodeApproval("missing", "approve")).toMatchObject({ ok: false })
+    expect(await client.decideCodeApproval(id, "approve")).toMatchObject({ ok: true, data: { status: "approved" } })
+    const done = await client.code({ script, tier: 2, approval: id })
+    expect(done).toMatchObject({ ok: true, data: { value: "completed" } })
+    if (done.ok) expect(done.data.hostCalls.map((call) => call.verb)).toEqual(["commit", "execute"])
+    const badBody = await rawRequest({
+      baseUrl: host.url!,
+      method: "POST",
+      path: "/v1/code/approvals",
+      headers: { Authorization: `Bearer ${token}`, Host: new URL(host.url!).host, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: 1 }),
+    })
+    expect(badBody.status).toBe(400)
+  })
+
   it("serves retrieve commit execute and rejects unauthorized callers", async () => {
     await start()
     const client = new HostClient(baseUrl, token)

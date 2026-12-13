@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs"
 import { Command, Flags } from "@oclif/core"
 import type { CodeInput } from "@executioncontrolprotocol/code-sandbox"
-import { discoverOps } from "../lib/host-discovery.js"
-import { hostUnavailableEnvelope, isHostUnavailableError } from "../lib/host-unavailable.js"
-import { parseJsonFlag, readStdin, resolvePath } from "../lib/input.js"
-import { finishOperation, writeEnvelope } from "../lib/output.js"
+import { discoverOps } from "../../lib/host-discovery.js"
+import { hostUnavailableEnvelope, isHostUnavailableError } from "../../lib/host-unavailable.js"
+import { parseJsonFlag, readStdin, resolvePath } from "../../lib/input.js"
+import { finishOperation, writeEnvelope } from "../../lib/output.js"
 
 /**
  * `ecp code`
@@ -32,6 +32,12 @@ export default class Code extends Command {
     reads: Flags.string({
       description: "JSON array of retrieve inputs resolved before the script starts (raw JSON, @file, or - for stdin).",
     }),
+    tier: Flags.integer({
+      description: "0 retrieve only (default), 1 adds commit of executions, 2 adds execute of stored executions. Needs a host ceiling and a person's approval.",
+      options: ["0", "1", "2"],
+      default: 0,
+    }),
+    approval: Flags.string({ description: "Approval id from an earlier refused call that a person has approved." }),
     out: Flags.string({ description: "Write the full JSON result to this file and print a one-line summary." }),
     json: Flags.boolean({
       description: "Print one JSON object on stdout: { ok: true, data } on success, { ok: false, error } on failure.",
@@ -65,7 +71,7 @@ export default class Code extends Command {
       throw error
     }
     try {
-      const envelope = await ops.code({ script, reads })
+      const envelope = await ops.code({ script, reads, tier: flags.tier as 0 | 1 | 2, ...(flags.approval ? { approval: flags.approval } : {}) })
       finishOperation(envelope, {
         json: flags.json,
         out: flags.out,

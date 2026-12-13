@@ -4,6 +4,7 @@ import path from "node:path"
 import { setInterval as setIntervalNode, clearInterval as clearIntervalNode } from "node:timers"
 import { pathToFileURL } from "node:url"
 import { Endpoint } from "@executioncontrolprotocol/protocol"
+import { codeSettings } from "./code-settings.js"
 import { createLocalHost } from "./create-local-host.js"
 import { HttpApiEndpoint } from "./http/http-api-endpoint.js"
 
@@ -31,6 +32,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
       port: Number.isFinite(port) ? port : 0,
       token,
       exitOnShutdown: true,
+      ...codeSettings(env),
       logLevel: (env.ECP_LOG_LEVEL as "debug" | "info" | "warn" | "error" | undefined) ?? "info",
     })
     if (env.ECP_TIMING === "1") {

@@ -1,4 +1,4 @@
-import type { CodeData, CodeInput } from "@executioncontrolprotocol/code-sandbox"
+import type { CodeApprovalRecord, CodeData, CodeInput } from "@executioncontrolprotocol/code-sandbox"
 import type {
   CommitData,
   CommitInput,
@@ -41,6 +41,19 @@ export class HostClient {
   /** `POST /v1/code`. Tool-layer code mode; not part of executions. */
   code(input: CodeInput): Promise<OperationResponse<CodeData>> {
     return this.post("/v1/code", input)
+  }
+
+  /** `GET /v1/code/approvals`. Pending and decided code-mode approvals. */
+  async codeApprovals(): Promise<OperationResponse<{ approvals: CodeApprovalRecord[] }>> {
+    const response = await fetch(new URL("/v1/code/approvals", this.baseUrl), {
+      headers: { Authorization: `Bearer ${this.token}` },
+    })
+    return (await response.json()) as OperationResponse<{ approvals: CodeApprovalRecord[] }>
+  }
+
+  /** `POST /v1/code/approvals`. A person approves or denies a code-mode request. */
+  decideCodeApproval(id: string, decision: "approve" | "deny"): Promise<OperationResponse<{ id: string; status: string }>> {
+    return this.post("/v1/code/approvals", { id, decision })
   }
 
   /** `POST /v1/admin/drain`. */
