@@ -1,5 +1,7 @@
-import type { CodeLimits } from "@executioncontrolprotocol/code-sandbox"
+import type { CodeAccess, CodeLimits } from "@executioncontrolprotocol/code-sandbox"
 import type { CreateLocalHostOptions } from "./create-local-host.js"
+
+const ACCESS_VALUES: readonly CodeAccess[] = ["read", "write", "execute"]
 
 function intFlag(value: string | undefined): number | undefined {
   if (value === undefined || value === "") return undefined
@@ -8,11 +10,11 @@ function intFlag(value: string | undefined): number | undefined {
 }
 
 /**
- * Code-mode ceiling and budgets, set only by whoever starts the host. Agents cannot change them.
+ * Code-mode access and budgets, set only by whoever starts the host. Agents cannot change them.
  * @category Host
  */
-export function codeSettings(env: NodeJS.ProcessEnv): Pick<CreateLocalHostOptions, "codeMaxTier" | "codeLimits"> {
-  const tier = intFlag(env.ECP_CODE_MAX_TIER)
+export function codeSettings(env: NodeJS.ProcessEnv): Pick<CreateLocalHostOptions, "codeAccess" | "codeLimits"> {
+  const access = ACCESS_VALUES.find((value) => value === env.ECP_CODE_ACCESS)
   const limits: Partial<CodeLimits> = {}
   const wallMs = intFlag(env.ECP_CODE_WALL_MS)
   const maxCommits = intFlag(env.ECP_CODE_MAX_COMMITS)
@@ -23,7 +25,7 @@ export function codeSettings(env: NodeJS.ProcessEnv): Pick<CreateLocalHostOption
   if (maxExecutes !== undefined) limits.maxExecutes = maxExecutes
   if (maxHostCalls !== undefined) limits.maxHostCalls = maxHostCalls
   return {
-    ...(tier === 1 || tier === 2 ? { codeMaxTier: tier } : {}),
+    ...(access && access !== "read" ? { codeAccess: access } : {}),
     ...(Object.keys(limits).length > 0 ? { codeLimits: limits } : {}),
   }
 }

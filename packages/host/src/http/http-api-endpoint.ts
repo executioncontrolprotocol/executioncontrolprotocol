@@ -6,7 +6,7 @@ import {
   createCodeOperation,
   type CodeInput,
   type CodeLimits,
-  type CodeTier,
+  type CodeAccess,
 } from "@executioncontrolprotocol/code-sandbox"
 import { createWorkingCopyAccess, type Operations, type ServiceContext, type WorkingCopyAccess } from "@executioncontrolprotocol/engine"
 import { readRunArtifactForHttp } from "@executioncontrolprotocol/local"
@@ -52,8 +52,8 @@ export interface HttpApiEndpointOptions {
   exitOnShutdown?: boolean
   /** Absolute path to the App `dist/web` bundle. Resolved automatically when omitted. */
   appRoot?: string
-  /** Highest code-mode tier agents may ask for (0 retrieve, 1 commit, 2 execute). Default 0. */
-  codeMaxTier?: CodeTier
+  /** What code-mode scripts may do: `read` (default), `write` or `execute`. */
+  codeAccess?: CodeAccess
   /** Code-mode limit overrides. */
   codeLimits?: Partial<CodeLimits>
 }
@@ -75,7 +75,7 @@ export class HttpApiEndpoint implements Endpoint {
   private readonly preferredPort: number
   private readonly exitOnShutdown: boolean
   private readonly appRoot: string | undefined
-  private readonly codeMaxTier: CodeTier
+  private readonly codeAccess: CodeAccess
   private readonly codeLimits: Partial<CodeLimits>
   private codeRunning = 0
   private server: Server | undefined
@@ -104,7 +104,7 @@ export class HttpApiEndpoint implements Endpoint {
     this.preferredPort = opts.port ?? 0
     this.exitOnShutdown = opts.exitOnShutdown === true
     this.appRoot = resolveAppRoot(opts.appRoot)
-    this.codeMaxTier = opts.codeMaxTier ?? 0
+    this.codeAccess = opts.codeAccess ?? "read"
     this.codeLimits = opts.codeLimits ?? {}
   }
 
@@ -280,7 +280,7 @@ export class HttpApiEndpoint implements Endpoint {
             retrieve: (read: RetrieveInput) => ops.retrieve(read),
             commit: (input: CommitInput) => ops.commit(input),
             execute: (input: ExecuteInput) => ops.execute(input),
-            maxTier: this.codeMaxTier,
+            access: this.codeAccess,
           },
           this.codeLimits,
         )(body.value as CodeInput).finally(() => {

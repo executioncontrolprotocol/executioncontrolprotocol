@@ -62,7 +62,7 @@ export const ERROR_CATALOGUE = {
   ECP_CODE_FAILED: { httpStatus: 422, exitCode: 1, kind: "runtime" },
   ECP_CODE_TIMEOUT: { httpStatus: 422, exitCode: 1, kind: "runtime" },
   ECP_CODE_RESULT_INVALID: { httpStatus: 422, exitCode: 1, kind: "runtime" },
-  ECP_CODE_TIER_DISABLED: { httpStatus: 403, exitCode: 1, kind: "request" },
+  ECP_CODE_ACCESS_DISABLED: { httpStatus: 403, exitCode: 1, kind: "request" },
   ECP_CODE_BUSY: { httpStatus: 429, exitCode: 1, kind: "request" },
   ECP_PLUGIN_LOAD_FAILED: { httpStatus: null, exitCode: 1, kind: "runtime" },
   ECP_PROVIDER_ERROR: { httpStatus: null, exitCode: 1, kind: "runtime" },

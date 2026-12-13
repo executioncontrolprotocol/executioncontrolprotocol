@@ -13,57 +13,67 @@ function makeHost(overrides: Partial<CodeHost> = {}) {
   )
   const commit = vi.fn(() => ok<CommitData>({ id: "exec-1", version: 1 }))
   const retrieve = vi.fn(() => ok<RetrieveData>({ type: "run", items: [{ id: "run-1" }] }))
-  const host: CodeHost = { retrieve, commit, execute, maxTier: 2, ...overrides }
+  const host: CodeHost = { retrieve, commit, execute, access: "execute", ...overrides }
   return { host, execute, commit, retrieve }
 }
 
 const writeScript = "return (await ecp.commit({ type: 'execution', action: 'create', object: { name: 'x' } })).ok"
 
-describe("code mode tiers", () => {
-  it("refuses tiers above the host ceiling or without the matching host functions", async () => {
-    const { host } = makeHost({ maxTier: 0 })
-    expect(await createCodeOperation(host)({ script: "return 1", tier: 1 })).toMatchObject({
-      ok: false,
-      error: { code: "ECP_CODE_TIER_DISABLED" },
-    })
-    const noCommit = makeHost({ commit: undefined }).host
-    expect(await createCodeOperation(noCommit)({ script: "return 1", tier: 1 })).toMatchObject({
-      ok: false,
-      error: { code: "ECP_CODE_TIER_DISABLED" },
-    })
-    expect(await createCodeOperation(host)({ script: "return 1", tier: 3 as 1 })).toMatchObject({
-      ok: false,
-      error: { code: "ECP_REQUEST_INVALID" },
-    })
-    const noExecute = makeHost({ execute: undefined, maxTier: 2 }).host
-    expect(await createCodeOperation(noExecute)({ script: "return 1", tier: 2 })).toMatchObject({
-      ok: false,
-      error: { code: "ECP_CODE_TIER_DISABLED" },
-    })
+describe("code mode access", () => {
+  it("offers the same ecp API whatever the host allows", async () => {
+    const { host } = makeHost({ access: "read" })
+    const out = await createCodeOperation(host)({ script: "return [typeof ecp.retrieve, typeof ecp.commit, typeof ecp.execute]" })
+    expect(out).toMatchObject({ ok: true, data: { access: "read", value: ["function", "function", "function"] } })
   })
 
-  it("runs an allowed call as is", async () => {
-    const { host, commit } = makeHost()
-    expect(await createCodeOperation(host)({ script: writeScript, tier: 1 })).toMatchObject({
+  it("answers calls the host does not allow with an envelope inside the script", async () => {
+    const script = `
+      const c = await ecp.commit({ type: 'execution', action: 'create', object: {} })
+      const e = await ecp.execute({ execution: { id: 'e' } })
+      return [c.ok || c.error.code, e.ok || e.error.code]`
+    const read = makeHost({ access: "read" })
+    const denied = await createCodeOperation(read.host)({ script })
+    expect(denied).toMatchObject({
       ok: true,
-      data: { value: true },
+      data: { access: "read", value: ["ECP_CODE_ACCESS_DISABLED", "ECP_CODE_ACCESS_DISABLED"] },
     })
-    expect(commit).toHaveBeenCalledTimes(1)
+    if (denied.ok) {
+      expect(denied.data.hostCalls.map((call) => call.errorCode)).toEqual(["ECP_CODE_ACCESS_DISABLED", "ECP_CODE_ACCESS_DISABLED"])
+    }
+    expect(read.commit).not.toHaveBeenCalled()
+    expect(read.execute).not.toHaveBeenCalled()
+
+    const write = makeHost({ access: "write" })
+    expect(await createCodeOperation(write.host)({ script })).toMatchObject({
+      ok: true,
+      data: { access: "write", value: [true, "ECP_CODE_ACCESS_DISABLED"] },
+    })
+    expect(write.execute).not.toHaveBeenCalled()
+
+    const noExecute = makeHost({ access: "execute", execute: undefined })
+    const missing = await createCodeOperation(noExecute.host)({ script: "return await ecp.execute({ execution: { id: 'e' } })" })
+    expect(missing).toMatchObject({ ok: true, data: { value: { ok: false, error: { code: "ECP_CODE_ACCESS_DISABLED" } } } })
+    if (missing.ok) expect(JSON.stringify(missing.data.value)).toMatch(/use a running host/)
+
+    const defaults = makeHost({ access: undefined })
+    expect(await createCodeOperation(defaults.host)({ script: writeScript })).toMatchObject({
+      ok: true,
+      data: { access: "read", value: false },
+    })
   })
 
-  it("offers ecp.commit only at tier 1 and ecp.execute only at tier 2", async () => {
+  it("reports the highest access the script used", async () => {
     const { host } = makeHost()
     const code = createCodeOperation(host)
-    const script = "return [typeof ecp.retrieve, typeof ecp.commit, typeof ecp.execute]"
-    expect(await code({ script })).toMatchObject({ ok: true, data: { value: ["function", "undefined", "undefined"] } })
-    expect(await code({ script, tier: 1 })).toMatchObject({
+    expect(await code({ script: "return 1" })).toMatchObject({ ok: true, data: { access: "read" } })
+    expect(await code({ script: writeScript })).toMatchObject({ ok: true, data: { access: "write", value: true } })
+    expect(await code({ script: "await ecp.execute({ execution: { id: 'e' } }); return 1" })).toMatchObject({
       ok: true,
-      data: { value: ["function", "function", "undefined"] },
+      data: { access: "execute" },
     })
-    expect(await code({ script, tier: 2 })).toMatchObject({
-      ok: true,
-      data: { value: ["function", "function", "function"] },
-    })
+    const failed = await code({ script: "await ecp.commit({ type: 'execution', action: 'create' }); throw new Error('x')" })
+    if (!failed.ok) expect(failed.error.suggestions?.join(" ")).toMatch(/access used: write/)
+    else throw new Error("expected failure")
   })
 
   it("allows only execution commits and stored-id executes", async () => {
@@ -78,7 +88,7 @@ describe("code mode tiers", () => {
       ["return await ecp.execute({ execution: { id: 'a', patch: [] } })", /stored execution only/],
     ]
     for (const [script, message] of cases) {
-      const out = await code({ script, tier: 2 })
+      const out = await code({ script })
       expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
       if (!out.ok) expect(out.error.message).toMatch(message)
     }
@@ -105,7 +115,7 @@ describe("code mode tiers", () => {
       ],
     ]
     for (const [script, message] of cases) {
-      const out = await code({ script, tier: 2 })
+      const out = await code({ script })
       expect(out, script).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
       if (!out.ok) expect(out.error.message, script).toMatch(message)
     }
@@ -132,7 +142,6 @@ describe("code mode tiers", () => {
     ].join("; ")
     const out = await createCodeOperation(host)({
       script: `${tamper}; ecp.retrieve({ type: 'run', id: 'r1' }); ecp.execute({ execution: { id: 'e' } }); return 1`,
-      tier: 2,
     })
     expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
     if (!out.ok) expect(out.error.message).toMatch(/1 ecp.commit or ecp.execute call\(s\) were never awaited/)
@@ -165,7 +174,7 @@ describe("code mode tiers", () => {
 
   it("logs commits without echoing the committed object", async () => {
     const { host } = makeHost()
-    const out = await createCodeOperation(host)({ script: writeScript, tier: 1 })
+    const out = await createCodeOperation(host)({ script: writeScript })
     expect(out.ok && out.data.hostCalls).toEqual([
       { verb: "commit", input: { type: "execution", action: "create" }, ok: true, size: expect.any(Number) },
     ])
@@ -175,7 +184,7 @@ describe("code mode tiers", () => {
     const { host, execute } = makeHost()
     const script =
       "const a = await ecp.execute({ execution: { id: 'e1' } }); const b = await ecp.execute({ execution: { id: 'e2' }, waitTimeoutMs: 999999999 }); return [a.ok, b.ok]"
-    const out = await createCodeOperation(host)({ script, tier: 2 })
+    const out = await createCodeOperation(host)({ script })
     expect(out).toMatchObject({ ok: true, data: { value: [true, true] } })
     if (!out.ok) return
     expect(out.data.hostCalls.map((call) => call.verb)).toEqual(["execute", "execute"])
@@ -183,19 +192,19 @@ describe("code mode tiers", () => {
     const second = execute.mock.calls[1]?.[0] as { clientRequestId: string; waitTimeoutMs: number }
     expect(first.clientRequestId).toBe(`code:${out.data.runId}:1`)
     expect(second.clientRequestId).toBe(`code:${out.data.runId}:2`)
-    expect(second.waitTimeoutMs).toBeLessThanOrEqual(300_000)
+    expect(second.waitTimeoutMs).toBeLessThanOrEqual(120_000)
   })
 
   it("enforces per-run commit and execute budgets", async () => {
     const { host } = makeHost()
     const script =
       "await ecp.execute({ execution: { id: 'e' } }); await ecp.execute({ execution: { id: 'e' } }); return 1"
-    const out = await createCodeOperation(host, { maxExecutes: 1 })({ script, tier: 2 })
+    const out = await createCodeOperation(host, { maxExecutes: 1 })({ script })
     expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
     if (!out.ok) expect(out.error.message).toMatch(/more than 1 times/)
     const commits =
       "await ecp.commit({ type: 'execution', action: 'create' }); await ecp.commit({ type: 'execution', action: 'create' }); return 1"
-    expect(await createCodeOperation(host, { maxCommits: 1 })({ script: commits, tier: 1 })).toMatchObject({
+    expect(await createCodeOperation(host, { maxCommits: 1 })({ script: commits })).toMatchObject({
       ok: false,
       error: { code: "ECP_CODE_FAILED" },
     })
@@ -206,13 +215,12 @@ describe("code mode tiers", () => {
     const code = createCodeOperation(host)
     const out = await code({
       script: "await ecp.execute({ execution: { id: 'e' } }); throw new Error('later')",
-      tier: 2,
     })
     expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
     expect(execute).toHaveBeenCalledWith({ cancel: "run-1" })
     if (!out.ok) expect(out.error.suggestions?.join(" ")).toMatch(/clientRequestId code:/)
 
-    const result = await code({ script: "ecp.execute({ execution: { id: 'e' } }); return 1", tier: 2 })
+    const result = await code({ script: "ecp.execute({ execution: { id: 'e' } }); return 1" })
     expect(result).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
     if (!result.ok) expect(result.error.message).toMatch(/never awaited/)
   })

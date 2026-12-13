@@ -10,7 +10,7 @@ import {
   type ServiceClass,
   type ServiceLookup,
 } from "@executioncontrolprotocol/engine"
-import type { CodeLimits } from "@executioncontrolprotocol/code-sandbox"
+import type { CodeAccess, CodeLimits } from "@executioncontrolprotocol/code-sandbox"
 import { JsonFormatter, ToonFormatter } from "@executioncontrolprotocol/formatters"
 import {
   LocalArtifactStore,
@@ -102,8 +102,8 @@ export interface CreateLocalHostOptions {
   exitOnShutdown?: boolean
   /** Absolute path to the App `dist/web` bundle (server mode). */
   appRoot?: string
-  /** Highest code-mode tier agents may ask for (0 retrieve only, 1 commit, 2 execute). Default 0. */
-  codeMaxTier?: 0 | 1 | 2
+  /** What code-mode scripts may do: `read` (default), `write` (commit executions) or `execute`. */
+  codeAccess?: CodeAccess
   /** Code-mode limit overrides. */
   codeLimits?: Partial<CodeLimits>
 }
@@ -195,7 +195,7 @@ export async function createLocalHost(options: CreateLocalHostOptions): Promise<
           token: token!,
           exitOnShutdown: options.exitOnShutdown === true,
           ...(options.appRoot ? { appRoot: options.appRoot } : {}),
-          ...(options.codeMaxTier ? { codeMaxTier: options.codeMaxTier } : {}),
+          ...(options.codeAccess ? { codeAccess: options.codeAccess } : {}),
           ...(options.codeLimits ? { codeLimits: options.codeLimits } : {}),
         },
       })

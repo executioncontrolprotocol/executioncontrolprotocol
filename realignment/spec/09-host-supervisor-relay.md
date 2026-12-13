@@ -124,13 +124,14 @@ with `host.json` on clean and idle stop.
   tools: `retrieve`, `execute`, `commit` and `code`. No resources, prompts or other tools.
   `code` is tool-layer code mode (`realignment/code-mode.md`): a QuickJS script over pre-resolved
   `retrieve` reads, served by `POST /v1/code`. It is not an operation of the execution engine and no
-  execution, transform or expression can reach it. Tiers 1 and 2 add `ecp.commit` (executions
-  only) and `ecp.execute` (stored ids only); they need the host ceiling (`ECP_CODE_MAX_TIER`,
-  default 0); the MCP client approves each call. Budgets
-  override with `ECP_CODE_WALL_MS`, `ECP_CODE_MAX_COMMITS`, `ECP_CODE_MAX_EXECUTES` and
-  `ECP_CODE_MAX_HOST_CALLS`. Code mode has no path to secrets. The host runs at most 4 code scripts at
-  once (`ECP_CODE_BUSY`). The relay and CLI never resend a tier 1 or 2 call after the connection
-  drops, because writes may already have happened.
+  execution, transform or expression can reach it. Scripts always get `ecp.retrieve`,
+  `ecp.commit` (executions only) and `ecp.execute` (stored ids only); the host setting `ECP_CODE_ACCESS`
+  (`read` by default, `write`, `execute`) decides which work, and a disallowed call returns
+  `ECP_CODE_ACCESS_DISABLED` inside the script. Every result reports the highest access used. One wall cap
+  applies to all scripts (120 s, `ECP_CODE_WALL_MS`); budgets override with `ECP_CODE_MAX_COMMITS`,
+  `ECP_CODE_MAX_EXECUTES` and `ECP_CODE_MAX_HOST_CALLS`. The MCP client approves each call. Code mode has
+  no path to secrets. The host runs at most 4 code scripts at once (`ECP_CODE_BUSY`). The relay and CLI
+  never resend a code call after the connection drops, because it may already have committed or executed.
 - Tool `inputSchema` = the operation input schemas from `protocol` (06). Those schemas include
   `path` (a working copy to save), `draft` and `scripts` on `commit`, and `filter.dir` plus
   `include: ["scripts"]` on `retrieve` (which has no `path`: it reads storage only). The `execution` field allows an inline

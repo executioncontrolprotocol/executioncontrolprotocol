@@ -1,6 +1,6 @@
 # Code mode: a sandboxed ECP API for agent-written code
 
-**Status:** phases 2, 3 and 6 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool, `ecp code`: reads, async `ecp.retrieve`, tiers 1 and 2 behind a host ceiling); phases 4, 5 and 7 are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
+**Status:** phases 2, 3 and 6 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool, `ecp code`: reads, async `ecp.retrieve`, `ecp.commit` and `ecp.execute` behind the host access setting); phases 4, 5 and 7 are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
 that works over ECP data (runs, steps, errors, traces) without round-tripping that data through the model, in a way that
 runs the same in Node hosts and in a browser host, and is not an OS escape hatch.
 
@@ -36,27 +36,34 @@ JS in QuickJS, but it sees only its step input, so the agent would have to paste
   spent awaiting host calls.
 - Fresh runtime or context per call; JSON-copy and deep-freeze values at the boundary; no host objects leak in.
 
-## Permissions: attenuation, not a nerfed sandbox
+## Permissions: one API, host-set access
 
-Each `code` call declares what its script may do, default read-only:
+Every script gets the same API: `ecp.retrieve`, `ecp.commit` and `ecp.execute`. The call carries no permission
+input; an agent asking for more access would only get it by asking. What works is set by whoever runs the host, with
+`ECP_CODE_ACCESS`:
 
-| Tier | Grants | Use |
+| Access | Allows | Use |
 | --- | --- | --- |
-| 0 (default) | `retrieve` only | inspecting runs, steps, errors, traces; summarising big payloads |
-| 1 | `commit` scoped to a type/id pattern | agent-maintained configs or drafts |
-| 2 (escape hatch) | `execute` for a listed set of capability ids | scripts that orchestrate real work |
+| `read` (default) | `ecp.retrieve` | inspecting runs, steps, errors, traces; summarising big payloads |
+| `write` | also `ecp.commit` of executions (never configs) | agent-maintained executions and drafts |
+| `execute` | also `ecp.execute` of stored executions by id | scripts that orchestrate real work |
 
-The reason for tiers: a read-only script cannot reach plugins or the network, so untrusted payloads it reads cannot be
-pushed out. Once `execute` is in the API, a script can read data and send it through a plugin. Tier 2 is therefore
-explicit, and carries guardrails:
+A call the host does not allow returns an `ECP_CODE_ACCESS_DISABLED` envelope inside the script, like any failed call,
+and is logged in `hostCalls`. Every result reports `access`: the highest level the script used.
 
-- **No in-call allowlists, no host approval layer.** Authority comes from the host ceiling (`ECP_CODE_MAX_TIER`, set by whoever starts the host, default 0). Approving an individual call is the MCP client's job (its own tool-call approval prompt); the host runs an allowed call as is. Tier 2 `ecp.execute` runs stored executions by id only, so a script cannot invent a manifest. Tier 1 `ecp.commit` writes executions only; config commits, `path` and `output` are rejected.
+Why the default is `read`: a read-only script cannot reach plugins or the network, so untrusted payloads it reads
+cannot be pushed out. Once `execute` works, a script can read data and send it through a plugin. Guardrails:
+
+- **No in-call allowlists, no host approval layer.** Approving an individual call is the MCP client's job (its own
+  tool-call approval prompt); the host runs an allowed call as is. `ecp.execute` runs stored executions by id only,
+  so a script cannot invent a manifest. `ecp.commit` writes executions only; config commits, `path` and `output`
+  are rejected.
 - **Top level only, by construction.** Because code mode is not part of executions, an execution started from a script
   is an ordinary execution with no way back into the sandbox. Call depth is exactly one without any depth counter or
   flag to get wrong.
-- **Budgets.** Defaults allow normal work and are overridable by the host: 20 commits, 10 executes, 50 host calls, 300 s wall time above tier 0 (`ECP_CODE_MAX_COMMITS`, `ECP_CODE_MAX_EXECUTES`, `ECP_CODE_MAX_HOST_CALLS`, `ECP_CODE_WALL_MS`).
+- **Budgets.** Defaults allow normal work and are overridable by the host: 20 commits, 10 executes, 50 host calls, 120 s wall time for every script (`ECP_CODE_MAX_COMMITS`, `ECP_CODE_MAX_EXECUTES`, `ECP_CODE_MAX_HOST_CALLS`, `ECP_CODE_WALL_MS`).
 - **Lineage.** Executions started from a script carry `clientRequestId` of `code:RUNID:N`; on failure or timeout started runs are cancelled best effort, and unawaited writes fail the call.
-- **Human approval is the client's.** The host keeps no approval store, ids or digests. Clients should prompt for every `code` call above tier 0; with auto-approve enabled in a client there is no per-call check, only the host ceiling. The in-process CLI has no commit or execute, so tiers above 0 are refused there.
+- **Human approval is the client's.** The host keeps no approval store, ids or digests. With auto-approve enabled in a client there is no per-call check, only the host access setting. The in-process CLI has no commit or execute, so those calls are refused there.
 - **No secrets, ever.** Code mode has no way to read secrets, and a test pins that the package never references the secrets provider.
 
 ## Hardening (implemented)
@@ -70,25 +77,25 @@ explicit, and carries guardrails:
 - **The script cannot blind the host.** The `ecp` binding, unawaited-call counters and result delivery use intrinsics
   captured before the script runs, so replacing `JSON`, `Promise.prototype`, `Array.prototype` or
   `Function.prototype` cannot change what reaches the host, hide an unawaited write, or stall result delivery. The
-  host checks each verb against the tier, and CPU timeouts are detected by flag, not by parsing error text.
+  host checks each verb it receives, and CPU timeouts are detected by flag, not by parsing error text.
 - **Host faults never escape.** Every async callback into the sandbox is caught and reported as a script failure.
 - **Commits are logged by type, action and id only**, so the call log does not echo whole manifests back.
-- **At most 4 concurrent scripts per host** (`ECP_CODE_BUSY`), and tier 1 or 2 calls are never resent after a dropped
-  connection.
+- **At most 4 concurrent scripts per host** (`ECP_CODE_BUSY`), and a code call is never resent after a dropped
+  connection, because it may already have committed or executed.
 
 Residual risks, accepted:
 
-- Tier 2 can run stored executions whose steps use configs holding credentials. The script can use those
+- With `execute` access a script can run stored executions whose steps use configs holding credentials. The script can use those
   credentials through the capability, as the agent already can with `execute`, but never reads the values. Run
   records are redacted by value, so a capability that transforms a secret before returning it would defeat redaction;
   that is a plugin concern.
-- A client with auto-approve turned on gives no per-call check above tier 0; only the host ceiling applies.
+- A client with auto-approve turned on gives no per-call check; only the host access setting applies.
 - QuickJS runs synchronously, so one script can hold the host event loop for up to its CPU budget (2 s by default).
 - A script can hang itself (for example by awaiting a promise that never settles); the wall cap ends it.
 
 ## Separation from normal execution (hard rule)
 
-The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear in a normal execution, in
+The escape hatch (`ecp` API, access levels, async host calls) must not be able to appear in a normal execution, in
 `core.transform`, or in an `if` expression, even though they share libraries.
 
 - **No manifest surface.** There is no capability id, no `code` value, no schema entry and no `$script` path that reaches
@@ -105,7 +112,7 @@ The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear
 - **Dependency lint.** A CI check fails if anything in `engine`, `quickjs`, `plugin-sdk` or `plugins/*` imports
   `code-sandbox`, or if `code-sandbox` imports executor internals.
 - **Tests that pin the boundary.** `core.transform` and `if` contexts expose no `ecp` global and no host function (assert
-  the global object's keys); the execution manifest schema contains nothing that names code mode; a tier-2 child execution
+  the global object's keys); the execution manifest schema contains nothing that names code mode; a child execution started by a script
   has no path to the sandbox.
 
 ## Records, replay and audit
@@ -120,7 +127,7 @@ The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear
 - **Phase 1, pre-resolved reads.** The call declares what it needs (for example `reads: [{ run: "<id>" }]`); the host
   resolves those before QuickJS starts and passes them as frozen input. No async bridge, deterministic.
 - **Phase 2, async `ecp.retrieve`** (implemented). The script is an async function body; `ecp.retrieve` returns a frozen envelope, is capped at 50 calls, rejects `output`, and awaiting it does not count against the CPU budget (a separate wall cap applies).
-- **Phase 3, tiers 1 and 2** behind the host ceiling (implemented).
+- **Phase 3, commit and execute** behind the host access setting (implemented).
 
 ## Hosts and the browser
 
@@ -145,12 +152,12 @@ The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear
 
 1. Optional proof in Node today: an agent running JS through `execute` with `core.transform` against stored runs, to
    validate the workflow before building anything. Throwaway.
-2. `code-sandbox` package and the `code` tool with pre-resolved reads, tier 0, the host-call log, the dependency lint and
+2. `code-sandbox` package and the `code` tool with pre-resolved reads, read access, the host-call log, the dependency lint and
    boundary tests, over MCP.
 3. Async `ecp.retrieve`.
 4. Browser host spike (precompiled validators, IndexedDB services, bundled plugins, WebMCP shim exposing the same tools).
 5. Capability `runtimes` field and remote hop to a Node host.
-6. Tiers 1 and 2 with the guardrails above.
+6. Commit and execute access with the guardrails above.
 7. Electron shell with an egress allowlist (`connect-src` and `session.webRequest`), `contextIsolation` and `sandbox`
    on, no `nodeIntegration`, secrets via `safeStorage` in the main process.
 

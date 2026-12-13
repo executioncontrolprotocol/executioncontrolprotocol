@@ -75,10 +75,12 @@ describe("HttpApiEndpoint", () => {
     expect(invalid.status).toBe(400)
   })
 
-  it("gates code-mode tiers behind the host ceiling", async () => {
+  it("gates code-mode commit and execute behind the host access setting", async () => {
     await start()
-    const refused = await new HostClient(baseUrl, token).code({ script: "return 1", tier: 1 })
-    expect(refused).toMatchObject({ ok: false, error: { code: "ECP_CODE_TIER_DISABLED" } })
+    const refused = await new HostClient(baseUrl, token).code({
+      script: "const c = await ecp.commit({ type: 'execution', action: 'create', object: {} }); return c.ok || c.error.code",
+    })
+    expect(refused).toMatchObject({ ok: true, data: { access: "read", value: "ECP_CODE_ACCESS_DISABLED" } })
     await host?.stop()
     host = await createLocalHost({
       home: await mkdtemp(path.join(os.tmpdir(), "ecp-http-code-")),
@@ -86,7 +88,7 @@ describe("HttpApiEndpoint", () => {
       port: 0,
       token,
       extraPlugins: [pluginTestRoot],
-      codeMaxTier: 2,
+      codeAccess: "execute",
       codeLimits: { maxExecutes: 3 },
     })
     const client = new HostClient(host.url!, token)
@@ -97,8 +99,8 @@ describe("HttpApiEndpoint", () => {
       if (!made.ok) return made.error.code
       const run = await ecp.execute({ execution: { id: made.data.id } })
       return run.ok ? run.data.status : run.error.code`
-    const done = await client.code({ script, tier: 2 })
-    expect(done).toMatchObject({ ok: true, data: { value: "completed" } })
+    const done = await client.code({ script })
+    expect(done).toMatchObject({ ok: true, data: { access: "execute", value: "completed" } })
     if (done.ok) expect(done.data.hostCalls.map((call) => call.verb)).toEqual(["commit", "execute"])
     const delayed = await client.commit({
       type: "execution",
@@ -111,7 +113,7 @@ describe("HttpApiEndpoint", () => {
     })
     const delayId = (delayed as { data: { id: string } }).data.id
     const slow = `return (await ecp.execute({ execution: { id: "${delayId}" } })).ok`
-    const burst = await Promise.all(Array.from({ length: 6 }, () => client.code({ script: slow, tier: 2 })))
+    const burst = await Promise.all(Array.from({ length: 6 }, () => client.code({ script: slow })))
     const codes = burst.map((out) => (out.ok ? "ok" : out.error.code))
     expect(codes.filter((code) => code === "ECP_CODE_BUSY").length).toBeGreaterThan(0)
     expect(codes.filter((code) => code === "ok").length).toBeGreaterThan(0)

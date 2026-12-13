@@ -6,4 +6,4 @@
 "@executioncontrolprotocol/mcp-relay": patch
 ---
 
-Code mode tiers 1 and 2: `ecp.commit` (executions only) and `ecp.execute` (stored execution ids only), gated by a host ceiling (`ECP_CODE_MAX_TIER`, default 0). The MCP client approves each call; the host adds no approval layer. New `--tier` flag, budget overrides through `ECP_CODE_*` environment variables, and the error code `ECP_CODE_TIER_DISABLED`. Code mode cannot read secrets.
+Code mode can commit and execute. Every script gets `ecp.retrieve`, `ecp.commit` (executions only) and `ecp.execute` (stored execution ids only); the host setting `ECP_CODE_ACCESS` (`read` by default, `write`, `execute`) decides which work, and a disallowed call returns `ECP_CODE_ACCESS_DISABLED` inside the script. Results report the highest access used. One wall cap (120 s) applies to every script; budgets override through `ECP_CODE_*` environment variables. The MCP client approves each call; the host adds no approval layer. Code mode cannot read secrets.

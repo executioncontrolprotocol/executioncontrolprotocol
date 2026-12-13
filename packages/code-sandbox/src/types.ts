@@ -9,10 +9,11 @@ import type {
 } from "@executioncontrolprotocol/protocol"
 
 /**
- * What a code run may do. Tiers are cumulative: 1 adds `commit` (executions only), 2 adds `execute` (stored executions only).
+ * Code mode access, cumulative: `read` allows `ecp.retrieve`, `write` adds `ecp.commit` (executions only),
+ * `execute` adds `ecp.execute` (stored executions only). Set by whoever runs the host, never by the call.
  * @category Code mode
  */
-export type CodeTier = 0 | 1 | 2
+export type CodeAccess = "read" | "write" | "execute"
 
 /**
  * Input of the `code` tool.
@@ -23,8 +24,6 @@ export interface CodeInput {
   script: string
   /** `retrieve` inputs resolved before the script starts. */
   reads?: RetrieveInput[]
-  /** Default 0 (retrieve only). Tiers 1 and 2 need the host ceiling. */
-  tier?: CodeTier
 }
 
 /**
@@ -51,6 +50,8 @@ export interface CodeHostCall {
 export interface CodeData {
   /** Id of this code run. Executions it started carry `clientRequestId` `code:<runId>:<n>`. */
   runId: string
+  /** Highest access the script used: `read`, `write` (committed) or `execute` (started executions). */
+  access: CodeAccess
   /** The script's return value. */
   value: unknown
   /** Host calls made for this run, in order. */
@@ -68,7 +69,7 @@ export interface CodeData {
 export interface CodeLimits {
   /** CPU time the script may use in milliseconds. Time spent awaiting host calls is not counted. */
   timeoutMs: number
-  /** Wall-clock cap for the whole script, including awaited host calls. */
+  /** Wall-clock cap for the whole script, including awaited host calls and the runs it waits for. */
   wallMs: number
   /** Maximum number of `ecp.retrieve` calls from inside the script. */
   maxHostCalls: number
@@ -91,19 +92,19 @@ export interface CodeLimits {
 export type CodeOperation = (input: CodeInput) => Promise<OperationResponse<CodeData>>
 
 /**
- * The retrieve function a code run gets at every tier.
+ * The retrieve function behind `ecp.retrieve`.
  * @category Code mode
  */
 export type RetrieveFn = (input: RetrieveInput) => Promise<OperationResponse<RetrieveData>>
 
 /**
- * Commit function offered at tier 1 and above.
+ * The commit function behind `ecp.commit`, used when the host allows `write`.
  * @category Code mode
  */
 export type CommitFn = (input: CommitInput) => Promise<OperationResponse<CommitData>>
 
 /**
- * Execute function offered at tier 2.
+ * The execute function behind `ecp.execute`, used when the host allows `execute`.
  * @category Code mode
  */
 export type ExecuteFn = (input: ExecuteInput) => Promise<OperationResponse<ExecuteData>>
@@ -119,6 +120,6 @@ export interface CodeHost {
   commit?: CommitFn
   /** Present when the host can execute. */
   execute?: ExecuteFn
-  /** Highest tier the host allows. Default 0. */
-  maxTier?: CodeTier
+  /** What scripts may do on this host. Default `read`. */
+  access?: CodeAccess
 }

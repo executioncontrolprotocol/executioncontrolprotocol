@@ -7,7 +7,7 @@ import {
   type QuickJSRuntime,
   type QuickJSWASMModule,
 } from "quickjs-emscripten"
-import type { CodeData, CodeHost, CodeHostCall, CodeInput, CodeLimits, CodeOperation } from "./types.js"
+import type { CodeAccess, CodeData, CodeHost, CodeHostCall, CodeInput, CodeLimits, CodeOperation } from "./types.js"
 
 /**
  * Default limits. Looser than `core.transform`, because the script reads whole run records.
@@ -15,7 +15,7 @@ import type { CodeData, CodeHost, CodeHostCall, CodeInput, CodeLimits, CodeOpera
  */
 export const DEFAULT_CODE_LIMITS: CodeLimits = {
   timeoutMs: 2000,
-  wallMs: 30_000,
+  wallMs: 120_000,
   memoryBytes: 64 * 1024 * 1024,
   maxResultBytes: 256 * 1024,
   maxReads: 20,
@@ -23,8 +23,6 @@ export const DEFAULT_CODE_LIMITS: CodeLimits = {
   maxCommits: 20,
   maxExecutes: 10,
 }
-
-const TIER_WALL_MS = 300_000
 
 // Installed before the script runs. Intrinsics are captured here so a script that replaces
 // built-ins (Array.prototype, JSON, Promise.prototype, Function.prototype.call) cannot blind the
@@ -304,7 +302,7 @@ async function runScript(
         }
       }
       if (!verbs.includes(verb)) {
-        fail(`ecp.${String(verb)} is not available at this tier.`)
+        fail(`ecp.${String(verb)} is not available in code mode.`)
         return deferred.handle
       }
       hostCallCount += 1
@@ -436,23 +434,28 @@ function checkExecute(input: unknown): string | undefined {
   return unknownKey(run, EXECUTE_KEYS, "ecp.execute") ?? markerProblem(run, "ecp.execute")
 }
 
-function gateTier(host: CodeHost, tier: 1 | 2): OperationResponse<never> | undefined {
-  const ceiling = host.maxTier ?? 0
-  if (tier > ceiling || !host.commit || (tier === 2 && !host.execute)) {
-    return refuse("ECP_CODE_TIER_DISABLED", `Code mode tier ${tier} is not enabled on this host (ceiling ${ceiling}).`, {
-      suggestions: [
-        "The person running the host raises the ceiling with ECP_CODE_MAX_TIER (1 = commit, 2 = commit and execute).",
-        "Tier 0 (retrieve only) is always available.",
-      ],
-    })
-  }
-  return undefined
+const ACCESS_RANK: Record<CodeAccess, number> = { read: 0, write: 1, execute: 2 }
+const VERB_ACCESS: Record<Verb, CodeAccess> = { retrieve: "read", commit: "write", execute: "execute" }
+const VERBS: Verb[] = ["retrieve", "commit", "execute"]
+
+function accessDenied(host: CodeHost, verb: Verb): OperationResponse<never> | undefined {
+  const needed = VERB_ACCESS[verb]
+  const allowed = host.access ?? "read"
+  const reachable = verb === "retrieve" || (verb === "commit" ? Boolean(host.commit) : Boolean(host.execute))
+  if (ACCESS_RANK[needed] <= ACCESS_RANK[allowed] && reachable) return undefined
+  return refuse("ECP_CODE_ACCESS_DISABLED", `ecp.${verb} needs code access "${needed}"; this host allows "${allowed}".`, {
+    suggestions: [
+      `The person running the host can set ECP_CODE_ACCESS=${needed} to allow it. Agents cannot change it.`,
+      ...(reachable ? [] : ["This surface cannot commit or execute at all; use a running host."]),
+    ],
+  })
 }
 
 /**
- * Build the `code` operation. Tier 0 offers `retrieve` only. Tiers 1 and 2 add `commit` (executions only)
- * and `execute` (stored executions only); they need the host's `maxTier` ceiling. Approving the call is the
- * client's job: a call that arrives is run as is. There is no secrets path: nothing here imports or reaches a secrets provider.
+ * Build the `code` operation. Every script gets `ecp.retrieve`, `ecp.commit` (executions only) and
+ * `ecp.execute` (stored executions only); the host's `access` setting decides which of them work, and each
+ * result records the highest access the script used. Approving a call is the client's job: a call that
+ * arrives is run as is. There is no secrets path: nothing here imports or reaches a secrets provider.
  * Nothing here is reachable from executions, `core.transform` or expressions.
  * @param host What a run can reach: retrieve, and optionally commit and execute.
  * @param options Limit overrides, used by tests and host settings.
@@ -464,13 +467,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
     if (!input || typeof input.script !== "string" || input.script.trim().length === 0) {
       return refuse("ECP_REQUEST_INVALID", "script must be a non-empty string.")
     }
-    const tier = input.tier ?? 0
-    if (tier !== 0 && tier !== 1 && tier !== 2) return refuse("ECP_REQUEST_INVALID", "tier must be 0, 1 or 2.")
-    const limits: CodeLimits = {
-      ...DEFAULT_CODE_LIMITS,
-      wallMs: tier > 0 ? TIER_WALL_MS : DEFAULT_CODE_LIMITS.wallMs,
-      ...options,
-    }
+    const limits: CodeLimits = { ...DEFAULT_CODE_LIMITS, ...options }
     const readInputs: unknown[] = input.reads ?? []
     if (!Array.isArray(readInputs) || readInputs.length > limits.maxReads) {
       return refuse("ECP_REQUEST_INVALID", `reads must be an array of at most ${limits.maxReads} retrieve inputs.`)
@@ -479,18 +476,15 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       const problem = checkReadInput(read)
       if (problem) return refuse("ECP_REQUEST_INVALID", problem)
     }
-    if (tier > 0) {
-      const gate = gateTier(host, tier as 1 | 2)
-      if (gate) return gate
-    }
-    const verbs: Verb[] = ["retrieve"]
-    if (tier >= 1) verbs.push("commit")
-    if (tier >= 2) verbs.push("execute")
     const runId = randomUUID()
     const hostCalls: CodeHostCall[] = []
     const startedRuns = new Set<string>()
     let executes = 0
     let commits = 0
+    let used: CodeAccess = "read"
+    const use = (verb: Verb): void => {
+      if (ACCESS_RANK[VERB_ACCESS[verb]] > ACCESS_RANK[used]) used = VERB_ACCESS[verb]
+    }
     const record = (verb: Verb, call: unknown, envelope: OperationResponse<unknown>): void => {
       hostCalls.push({
         verb,
@@ -511,15 +505,28 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       if (verb === "commit") {
         const problem = checkCommit(call)
         if (problem) throw new Error(problem)
+        const commit = call as CommitInput
+        const summary = { type: commit.type, action: commit.action, ...(commit.id ? { id: commit.id } : {}) }
+        const denied = accessDenied(host, verb)
+        if (denied) {
+          record(verb, summary, denied)
+          return denied
+        }
         commits += 1
         if (commits > limits.maxCommits) throw new Error(`ecp.commit was called more than ${limits.maxCommits} times.`)
-        const commit = call as CommitInput
+        use(verb)
         const envelope = await (host.commit as NonNullable<CodeHost["commit"]>)(commit)
-        record(verb, { type: commit.type, action: commit.action, ...(commit.id ? { id: commit.id } : {}) }, envelope)
+        record(verb, summary, envelope)
         return envelope
       }
       const problem = checkExecute(call)
       if (problem) throw new Error(problem)
+      const denied = accessDenied(host, verb)
+      if (denied) {
+        record(verb, call, denied)
+        return denied
+      }
+      use(verb)
       executes += 1
       if (executes > limits.maxExecutes) throw new Error(`ecp.execute was called more than ${limits.maxExecutes} times.`)
       const remaining = Math.max(1000, limits.wallMs - (Date.now() - started))
@@ -560,7 +567,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       const failed = hostCalls.filter((call) => !call.ok).length
       const lineage =
         executes > 0 ? ` Runs started carry clientRequestId code:${runId}:<n>; any still running were cancelled.` : ""
-      const note = `Host calls before the failure: ${hostCalls.length}${failed ? ` (${failed} failed)` : ""}; ${Date.now() - started} ms elapsed.${lineage}`
+      const note = `Host calls before the failure: ${hostCalls.length}${failed ? ` (${failed} failed)` : ""}; access used: ${used}; ${Date.now() - started} ms elapsed.${lineage}`
       return { ok: false, error: { ...failure.error, suggestions: [...(failure.error.suggestions ?? []), note] } }
     }
     try {
@@ -569,7 +576,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       modulePromise ??= getQuickJS()
       const module = await modulePromise
       const unawaitedWrites = { count: 0 }
-      const outcome = await runScript(module, input.script, results, limits, verbs, bridge, unawaitedWrites)
+      const outcome = await runScript(module, input.script, results, limits, VERBS, bridge, unawaitedWrites)
       if (!outcome.ok) return await withContext(outcome)
       if (unawaitedWrites.count > 0) {
         return await withContext(
@@ -583,6 +590,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
         ok: true,
         data: {
           runId,
+          access: used,
           value: outcome.data.value,
           hostCalls,
           ...(outcome.data.warnings.length > 0 ? { warnings: outcome.data.warnings } : {}),

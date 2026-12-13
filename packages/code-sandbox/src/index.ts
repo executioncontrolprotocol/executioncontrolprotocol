@@ -4,13 +4,13 @@
  */
 export { createCodeOperation, DEFAULT_CODE_LIMITS } from "./sandbox.js"
 export type {
+  CodeAccess,
   CodeData,
   CodeHost,
   CodeHostCall,
   CodeInput,
   CodeLimits,
   CodeOperation,
-  CodeTier,
   CommitFn,
   ExecuteFn,
   RetrieveFn,

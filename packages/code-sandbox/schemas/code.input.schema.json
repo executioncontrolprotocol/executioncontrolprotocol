@@ -19,12 +19,6 @@
       "items": {
         "type": "object"
       }
-    },
-    "tier": {
-      "type": "integer",
-      "enum": [0, 1, 2],
-      "default": 0,
-      "description": "0 = retrieve only. 1 also allows ecp.commit of executions. 2 also allows ecp.execute of stored executions. Tiers 1 and 2 need the host ceiling (ECP_CODE_MAX_TIER)."
     }
   }
 }

@@ -33,7 +33,7 @@ export interface OpsHandle {
   execute(input: ExecuteInput): Promise<OperationResponse<ExecuteData>>
   /** Run commit. */
   commit(input: CommitInput): Promise<OperationResponse<CommitData>>
-  /** Run code mode. Tiers above 0 need a warm host with a ceiling. */
+  /** Run code mode. Commit and execute need a warm host that allows them. */
   code(input: CodeInput): Promise<OperationResponse<CodeData>>
   /** Release in-process resources. */
   close(): Promise<void>
@@ -107,7 +107,8 @@ export function retryOnceIfHostStops(ops: OpsHandle, rediscover: () => Promise<O
     retrieve: withRetry((handle) => handle.retrieve),
     execute: withRetry((handle) => handle.execute),
     commit: withRetry((handle) => handle.commit),
-    code: (input) => ((input.tier ?? 0) === 0 ? withRetry((handle) => handle.code)(input) : ops.code(input)),
+    // A script may already have committed or executed when the connection drops, so it is never resent.
+    code: (input) => ops.code(input),
   }
 }
 
