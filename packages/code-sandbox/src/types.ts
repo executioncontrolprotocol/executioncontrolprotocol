@@ -37,6 +37,8 @@ export interface CodeData {
   value: unknown
   /** Host calls made for this run, in order. */
   hostCalls: CodeHostCall[]
+  /** Problems that did not fail the run, such as `ecp.retrieve` calls that were never awaited. */
+  warnings?: string[]
   /** Wall time of the whole call in milliseconds. */
   durationMs: number
 }

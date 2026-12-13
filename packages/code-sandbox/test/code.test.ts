@@ -111,6 +111,15 @@ describe("code operation", () => {
     expect(wall).toMatchObject({ ok: false, error: { code: "ECP_CODE_TIMEOUT" } })
   })
 
+  it("warns about ecp.retrieve calls that were never awaited", async () => {
+    const out = await createCodeOperation(retrieve)({
+      script: "ecp.retrieve({ type: 'run' }); const all = await Promise.all([ecp.retrieve({ type: 'run' })]); return all.length",
+    })
+    expect(out).toMatchObject({ ok: true, data: { value: 1, warnings: [expect.stringMatching(/1 ecp.retrieve/)] } })
+    const clean = await createCodeOperation(retrieve)({ script: "return (await ecp.retrieve({ type: 'run' })).ok" })
+    if (clean.ok) expect(clean.data.warnings).toBeUndefined()
+  })
+
   it("reports every failure as an envelope with context", async () => {
     const boom = (): Promise<OperationResponse<RetrieveData>> => Promise.reject(new Error("host exploded"))
     const pre = await createCodeOperation(boom)({ script: "return 1", reads: [{ type: "run" }] })

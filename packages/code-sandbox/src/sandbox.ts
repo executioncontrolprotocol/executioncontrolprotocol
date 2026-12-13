@@ -33,9 +33,20 @@ function __codeFreeze(value) {
 
 const INSTALL_ECP = `
 (function (hostRetrieve) {
+  const calls = []
   globalThis.ecp = Object.freeze({
-    retrieve: (input) => hostRetrieve(JSON.stringify(input === undefined ? null : input)).then((text) => __codeFreeze(JSON.parse(text))),
+    retrieve: (input) => {
+      const inner = hostRetrieve(JSON.stringify(input === undefined ? null : input)).then((text) => __codeFreeze(JSON.parse(text)))
+      const call = { used: false }
+      calls.push(call)
+      return {
+        then: (onFulfilled, onRejected) => { call.used = true; return inner.then(onFulfilled, onRejected) },
+        catch: (onRejected) => { call.used = true; return inner.catch(onRejected) },
+        finally: (onFinally) => { call.used = true; return inner.finally(onFinally) },
+      }
+    },
   })
+  Object.defineProperty(globalThis, "__codeUnawaited", { value: () => calls.filter((call) => !call.used).length })
 })(globalThis.__hostRetrieve)
 delete globalThis.__hostRetrieve
 `
@@ -90,7 +101,7 @@ async function runScript(
   reads: unknown[],
   limits: CodeLimits,
   hostRetrieve: HostRetrieve,
-): Promise<OperationResponse<unknown>> {
+): Promise<OperationResponse<{ value: unknown; warnings: string[] }>> {
   const runtime: QuickJSRuntime = module.newRuntime()
   runtime.setMemoryLimit(limits.memoryBytes)
   const context: QuickJSContext = runtime.newContext()
@@ -228,7 +239,16 @@ async function runScript(
         { suggestions: ["Return a summary, a count, or a slice instead of the full data."] },
       )
     }
-    return { ok: true, data: value }
+    const warnings: string[] = []
+    const unawaited = context.evalCode("__codeUnawaited()")
+    if (!unawaited.error) {
+      const count = context.dump(unawaited.value) as unknown
+      if (typeof count === "number" && count > 0) {
+        warnings.push(`${count} ecp.retrieve call(s) were never awaited; their results and errors were dropped. Use await.`)
+      }
+    } else unawaited.error.dispose()
+    if (!unawaited.error) unawaited.value.dispose()
+    return { ok: true, data: { value, warnings } }
   } finally {
     closed = true
     for (const deferred of deferreds) deferred.dispose()
@@ -287,7 +307,7 @@ export function createCodeOperation(retrieve: RetrieveFn, options: Partial<CodeL
       const module = await modulePromise
       const outcome = await runScript(module, input.script, results, limits, logged)
       if (!outcome.ok) return withContext(outcome)
-      return { ok: true, data: { value: outcome.data, hostCalls, durationMs: Date.now() - started } }
+      return { ok: true, data: { value: outcome.data.value, hostCalls, ...(outcome.data.warnings.length > 0 ? { warnings: outcome.data.warnings } : {}), durationMs: Date.now() - started } }
     } catch (error) {
       return withContext(
         refuse("ECP_CODE_FAILED", `Code mode failed before the script finished: ${errorText(error instanceof Error ? { name: error.name, message: error.message } : error)}`),

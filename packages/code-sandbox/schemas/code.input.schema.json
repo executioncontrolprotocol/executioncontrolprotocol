@@ -10,7 +10,7 @@
     "script": {
       "type": "string",
       "minLength": 1,
-      "description": "Async JavaScript function body; `await ecp.retrieve(input)` returns a frozen { ok, data | error } envelope. `reads` is a frozen array with one retrieve result per entry of the reads input (each { ok: true, data } or { ok: false, error }). Return a small JSON value with `return`."
+      "description": "Async JavaScript function body (await every ecp.retrieve call); `await ecp.retrieve(input)` returns a frozen { ok, data | error } envelope. `reads` is a frozen array with one retrieve result per entry of the reads input (each { ok: true, data } or { ok: false, error }). Return a small JSON value with `return`."
     },
     "reads": {
       "type": "array",
