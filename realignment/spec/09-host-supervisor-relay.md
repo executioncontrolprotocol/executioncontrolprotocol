@@ -126,7 +126,7 @@ with `host.json` on clean and idle stop.
   `retrieve` reads, served by `POST /v1/code`. It is not an operation of the execution engine and no
   execution, transform or expression can reach it. Tiers 1 and 2 add `ecp.commit` (executions
   only) and `ecp.execute` (stored ids only); they need the host ceiling (`ECP_CODE_MAX_TIER`,
-  default 0) and a per-call human approval through `GET` and `POST /v1/code/approvals`. Budgets
+  default 0); the MCP client approves each call. Budgets
   override with `ECP_CODE_WALL_MS`, `ECP_CODE_MAX_COMMITS`, `ECP_CODE_MAX_EXECUTES` and
   `ECP_CODE_MAX_HOST_CALLS`. Code mode has no path to secrets.
 - Tool `inputSchema` = the operation input schemas from `protocol` (06). Those schemas include

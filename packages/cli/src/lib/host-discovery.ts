@@ -1,6 +1,5 @@
 import {
   createCodeOperation,
-  type CodeApprovalRecord,
   type CodeData,
   type CodeInput,
 } from "@executioncontrolprotocol/code-sandbox"
@@ -34,12 +33,8 @@ export interface OpsHandle {
   execute(input: ExecuteInput): Promise<OperationResponse<ExecuteData>>
   /** Run commit. */
   commit(input: CommitInput): Promise<OperationResponse<CommitData>>
-  /** Run code mode. Tiers above 0 need a warm host with a ceiling and an approval. */
+  /** Run code mode. Tiers above 0 need a warm host with a ceiling. */
   code(input: CodeInput): Promise<OperationResponse<CodeData>>
-  /** List code-mode approvals. Warm host only. */
-  codeApprovals?(): Promise<OperationResponse<{ approvals: CodeApprovalRecord[] }>>
-  /** Approve or deny a code-mode request. Warm host only. */
-  decideCodeApproval?(id: string, decision: "approve" | "deny"): Promise<OperationResponse<{ id: string; status: string }>>
   /** Release in-process resources. */
   close(): Promise<void>
   /** Bound host URL when warm. */
@@ -216,8 +211,6 @@ async function tryWarm(home: string, waitMs = HEALTH_BUDGET_MS): Promise<OpsHand
         execute: (input) => client.execute(input),
         commit: (input) => client.commit(input),
         code: (input) => client.code(input),
-        codeApprovals: () => client.codeApprovals(),
-        decideCodeApproval: (id, decision) => client.decideCodeApproval(id, decision),
         close: async () => undefined,
         url: baseUrl,
         token: file.token,
@@ -237,8 +230,6 @@ async function tryWarm(home: string, waitMs = HEALTH_BUDGET_MS): Promise<OpsHand
             execute: (input) => client.execute(input),
             commit: (input) => client.commit(input),
             code: (input) => client.code(input),
-        codeApprovals: () => client.codeApprovals(),
-        decideCodeApproval: (id, decision) => client.decideCodeApproval(id, decision),
             close: async () => undefined,
             url: baseUrl,
             token: file.token,

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import type { CommitInput, ExecuteInput, OperationResponse, RetrieveInput } from "@executioncontrolprotocol/protocol"
 import {
   getQuickJS,
@@ -7,7 +7,7 @@ import {
   type QuickJSRuntime,
   type QuickJSWASMModule,
 } from "quickjs-emscripten"
-import type { CodeData, CodeHost, CodeHostCall, CodeInput, CodeLimits, CodeOperation, CodeTier } from "./types.js"
+import type { CodeData, CodeHost, CodeHostCall, CodeInput, CodeLimits, CodeOperation } from "./types.js"
 
 /**
  * Default limits. Looser than `core.transform`, because the script reads whole run records.
@@ -276,12 +276,6 @@ async function runScript(
   }
 }
 
-function digestOf(input: CodeInput, tier: CodeTier): string {
-  return createHash("sha256")
-    .update(JSON.stringify({ script: input.script, reads: input.reads ?? [], tier }))
-    .digest("hex")
-}
-
 function checkCommit(input: unknown): string | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) return "ecp.commit takes a commit input object."
   const commit = input as CommitInput
@@ -306,10 +300,9 @@ function checkExecute(input: unknown): string | undefined {
   return undefined
 }
 
-function gateTier(host: CodeHost, input: CodeInput, tier: 1 | 2): OperationResponse<never> | undefined {
+function gateTier(host: CodeHost, tier: 1 | 2): OperationResponse<never> | undefined {
   const ceiling = host.maxTier ?? 0
-  const approvals = host.approvals
-  if (tier > ceiling || !approvals || !host.commit || (tier === 2 && !host.execute)) {
+  if (tier > ceiling || !host.commit || (tier === 2 && !host.execute)) {
     return refuse("ECP_CODE_TIER_DISABLED", `Code mode tier ${tier} is not enabled on this host (ceiling ${ceiling}).`, {
       suggestions: [
         "The person running the host raises the ceiling with ECP_CODE_MAX_TIER (1 = commit, 2 = commit and execute).",
@@ -317,42 +310,15 @@ function gateTier(host: CodeHost, input: CodeInput, tier: 1 | 2): OperationRespo
       ],
     })
   }
-  const digest = digestOf(input, tier)
-  const reads = (input.reads ?? []) as RetrieveInput[]
-  const ask = (reason: string): OperationResponse<never> => {
-    const id = approvals.request({ tier, digest, script: input.script, reads })
-    return refuse("ECP_CODE_APPROVAL_REQUIRED", `${reason} Approval id: ${id}.`, {
-      approvalId: id,
-      suggestions: [
-        `Ask the person to run \`ecp code approve ${id}\` (or \`ecp code deny ${id}\`), then repeat this exact call with approval: "${id}".`,
-        "An approval covers this exact script, reads and tier, works once, and expires.",
-      ],
-    })
-  }
-  if (!input.approval) return ask(`Tier ${tier} needs a person's approval of this exact call.`)
-  switch (approvals.check(input.approval, digest)) {
-    case "approved":
-      return undefined
-    case "pending":
-      return refuse("ECP_CODE_APPROVAL_REQUIRED", `Approval ${input.approval} has not been given yet.`, {
-        approvalId: input.approval,
-        suggestions: [`Ask the person to run \`ecp code approve ${input.approval}\`, then repeat this call.`],
-      })
-    case "denied":
-      return refuse("ECP_CODE_APPROVAL_DENIED", `Approval ${input.approval} was denied by the person running the host.`)
-    case "mismatch":
-      return ask("That approval was for a different script, reads or tier.")
-    default:
-      return ask("That approval is unknown, expired or already used.")
-  }
+  return undefined
 }
 
 /**
  * Build the `code` operation. Tier 0 offers `retrieve` only. Tiers 1 and 2 add `commit` (executions only)
- * and `execute` (stored executions only); they need the host's `maxTier` ceiling and a person's approval of
- * the exact call. There is no secrets path: nothing here imports or reaches a secrets provider.
+ * and `execute` (stored executions only); they need the host's `maxTier` ceiling. Approving the call is the
+ * client's job: a call that arrives is run as is. There is no secrets path: nothing here imports or reaches a secrets provider.
  * Nothing here is reachable from executions, `core.transform` or expressions.
- * @param host What a run can reach: retrieve, and optionally commit, execute and approvals.
+ * @param host What a run can reach: retrieve, and optionally commit and execute.
  * @param options Limit overrides, used by tests and host settings.
  * @category Code mode
  */
@@ -378,7 +344,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       if (problem) return refuse("ECP_REQUEST_INVALID", problem)
     }
     if (tier > 0) {
-      const gate = gateTier(host, input, tier as 1 | 2)
+      const gate = gateTier(host, tier as 1 | 2)
       if (gate) return gate
     }
     const runId = randomUUID()

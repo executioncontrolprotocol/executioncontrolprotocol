@@ -3,7 +3,6 @@ import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import {
-  createCodeApprovals,
   createCodeOperation,
   type CodeInput,
   type CodeLimits,
@@ -75,7 +74,6 @@ export class HttpApiEndpoint implements Endpoint {
   private readonly appRoot: string | undefined
   private readonly codeMaxTier: CodeTier
   private readonly codeLimits: Partial<CodeLimits>
-  private readonly codeApprovals = createCodeApprovals()
   private server: Server | undefined
   private operations: Operations | undefined
   private workingCopyAccess: WorkingCopyAccess | undefined
@@ -269,34 +267,11 @@ export class HttpApiEndpoint implements Endpoint {
             retrieve: (read: RetrieveInput) => ops.retrieve(read),
             commit: (input: CommitInput) => ops.commit(input),
             execute: (input: ExecuteInput) => ops.execute(input),
-            approvals: this.codeApprovals,
             maxTier: this.codeMaxTier,
           },
           this.codeLimits,
         )(body.value as CodeInput)
         this.writeJson(res, statusForEnvelope(envelope), envelope)
-        return
-      }
-      if (method === "GET" && pathName === "/v1/code/approvals") {
-        this.writeJson(res, 200, { ok: true, data: { approvals: this.codeApprovals.list() } })
-        return
-      }
-      if (method === "POST" && pathName === "/v1/code/approvals") {
-        const body = await readJsonBody(req)
-        if (!body.ok) {
-          this.writeJson(res, body.status, body.envelope)
-          return
-        }
-        const { id, decision } = (body.value ?? {}) as { id?: unknown; decision?: unknown }
-        if (typeof id !== "string" || (decision !== "approve" && decision !== "deny")) {
-          this.writeJson(res, 400, refuse("ECP_REQUEST_INVALID", "Body must be { id, decision: 'approve' | 'deny' }."))
-          return
-        }
-        const changed = decision === "approve" ? this.codeApprovals.approve(id) : this.codeApprovals.deny(id)
-        const answer: OperationResponse<unknown> = changed
-          ? { ok: true, data: { id, status: decision === "approve" ? "approved" : "denied" } }
-          : refuse("ECP_NOT_FOUND", `No pending code approval ${id}; it may have expired or been decided.`)
-        this.writeJson(res, statusForEnvelope(answer), answer)
         return
       }
       if (method === "GET" && pathName === "/v1/watch") {

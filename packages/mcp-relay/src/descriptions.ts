@@ -43,6 +43,6 @@ export const CODE_DESCRIPTION = [
   "The script is an async function body with a frozen `reads` array (one { ok, data | error } envelope per read), may `await ecp.retrieve({ ... })` for more reads (max 50), and ends with `return <small JSON value>`.",
   "There is no network, filesystem, clock or timers, and no way to read secrets.",
   "Default tier 0 only reads. tier 1 adds await ecp.commit({ type: \"execution\", ... }) (executions only, never configs); tier 2 adds await ecp.execute({ execution: { id } }) (stored executions only, started with clientRequestId code:<runId>:<n>).",
-  "Tiers 1 and 2 need the host owner to allow them and a person to approve the exact call: the first call returns ECP_CODE_APPROVAL_REQUIRED with an approval id; after the person approves, repeat the identical call with approval set to that id. Await every ecp call; unawaited writes fail the run.",
+  "Tiers 1 and 2 need the host owner to allow them (ECP_CODE_MAX_TIER); the client asks the person to approve each such call. Await every ecp call; unawaited writes fail the run.",
   "Use it to summarise, filter or compare large runs, steps, errors and traces; results over 256 KiB are refused.",
 ].join(" ")

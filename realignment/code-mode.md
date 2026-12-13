@@ -1,6 +1,6 @@
 # Code mode: a sandboxed ECP API for agent-written code
 
-**Status:** phases 2, 3 and 6 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool, `ecp code`: reads, async `ecp.retrieve`, tiers 1 and 2 with host ceiling and approval); phases 4, 5 and 7 are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
+**Status:** phases 2, 3 and 6 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool, `ecp code`: reads, async `ecp.retrieve`, tiers 1 and 2 behind a host ceiling); phases 4, 5 and 7 are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
 that works over ECP data (runs, steps, errors, traces) without round-tripping that data through the model, in a way that
 runs the same in Node hosts and in a browser host, and is not an OS escape hatch.
 
@@ -50,13 +50,13 @@ The reason for tiers: a read-only script cannot reach plugins or the network, so
 pushed out. Once `execute` is in the API, a script can read data and send it through a plugin. Tier 2 is therefore
 explicit, and carries guardrails:
 
-- **No in-call allowlists.** Authority comes from the host ceiling (`ECP_CODE_MAX_TIER`, set by whoever starts the host, default 0) and an explicit human approval of the exact call. Tier 2 `ecp.execute` runs stored executions by id only, so a script cannot invent a manifest. Tier 1 `ecp.commit` writes executions only; config commits, `path` and `output` are rejected.
+- **No in-call allowlists, no host approval layer.** Authority comes from the host ceiling (`ECP_CODE_MAX_TIER`, set by whoever starts the host, default 0). Approving an individual call is the MCP client's job (its own tool-call approval prompt); the host runs an allowed call as is. Tier 2 `ecp.execute` runs stored executions by id only, so a script cannot invent a manifest. Tier 1 `ecp.commit` writes executions only; config commits, `path` and `output` are rejected.
 - **Top level only, by construction.** Because code mode is not part of executions, an execution started from a script
   is an ordinary execution with no way back into the sandbox. Call depth is exactly one without any depth counter or
   flag to get wrong.
 - **Budgets.** Defaults allow normal work and are overridable by the host: 20 commits, 10 executes, 50 host calls, 300 s wall time above tier 0 (`ECP_CODE_MAX_COMMITS`, `ECP_CODE_MAX_EXECUTES`, `ECP_CODE_MAX_HOST_CALLS`, `ECP_CODE_WALL_MS`).
 - **Lineage.** Executions started from a script carry `clientRequestId` of `code:RUNID:N`; on failure or timeout started runs are cancelled best effort, and unawaited writes fail the call.
-- **Human approval.** Each tier 1 or 2 call needs an approval bound to the digest of script, reads and tier: single use, 10 minute TTL. The first call returns `ECP_CODE_APPROVAL_REQUIRED` with an `approvalId`; a person runs `ecp code approve ID` (or `POST /v1/code/approvals`) and the agent retries with `approval`. In-process CLI mode has no approval store, so tiers above 0 are refused there. Known caveat: an agent with shell access could read the host token and self-approve.
+- **Human approval is the client's.** The host keeps no approval store, ids or digests. Clients should prompt for every `code` call above tier 0; with auto-approve enabled in a client there is no per-call check, only the host ceiling. The in-process CLI has no commit or execute, so tiers above 0 are refused there.
 - **No secrets, ever.** Code mode has no way to read secrets, and a test pins that the package never references the secrets provider.
 
 ## Separation from normal execution (hard rule)
@@ -93,7 +93,7 @@ The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear
 - **Phase 1, pre-resolved reads.** The call declares what it needs (for example `reads: [{ run: "<id>" }]`); the host
   resolves those before QuickJS starts and passes them as frozen input. No async bridge, deterministic.
 - **Phase 2, async `ecp.retrieve`** (implemented). The script is an async function body; `ecp.retrieve` returns a frozen envelope, is capped at 50 calls, rejects `output`, and awaiting it does not count against the CPU budget (a separate wall cap applies).
-- **Phase 3, tiers 1 and 2** behind the host ceiling and explicit approval (implemented).
+- **Phase 3, tiers 1 and 2** behind the host ceiling (implemented).
 
 ## Hosts and the browser
 
@@ -133,5 +133,4 @@ The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear
   setting that hosts can turn off.
 - Where code runs are retrieved from (a new `retrieve` type, or a separate read path). Code run records are not stored yet.
 - Is the quickjs-emscripten deferred-promise pattern sufficient, or is Asyncify needed anywhere?
-- App approval UI (today approval is `ecp code approve` or the HTTP route).
 - Should `code` appear in the App as a first-class view, given it is deliberately not a graph node?

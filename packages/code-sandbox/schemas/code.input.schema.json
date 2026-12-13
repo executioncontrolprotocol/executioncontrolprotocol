@@ -24,11 +24,7 @@
       "type": "integer",
       "enum": [0, 1, 2],
       "default": 0,
-      "description": "0 = retrieve only. 1 also allows ecp.commit of executions. 2 also allows ecp.execute of stored executions. Tiers 1 and 2 need the host ceiling and a person's approval of this exact call."
-    },
-    "approval": {
-      "type": "string",
-      "description": "Approval id from an earlier ECP_CODE_APPROVAL_REQUIRED refusal of this same call, after a person ran ecp code approve <id>."
+      "description": "0 = retrieve only. 1 also allows ecp.commit of executions. 2 also allows ecp.execute of stored executions. Tiers 1 and 2 need the host ceiling (ECP_CODE_MAX_TIER)."
     }
   }
 }

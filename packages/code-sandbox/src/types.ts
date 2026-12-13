@@ -23,10 +23,8 @@ export interface CodeInput {
   script: string
   /** `retrieve` inputs resolved before the script starts. */
   reads?: RetrieveInput[]
-  /** Default 0 (retrieve only). Tiers 1 and 2 need a host ceiling and an approval of this exact call. */
+  /** Default 0 (retrieve only). Tiers 1 and 2 need the host ceiling. */
   tier?: CodeTier
-  /** Approval id returned by an earlier refusal of this same call, once a person has approved it. */
-  approval?: string
 }
 
 /**
@@ -111,17 +109,6 @@ export type CommitFn = (input: CommitInput) => Promise<OperationResponse<CommitD
 export type ExecuteFn = (input: ExecuteInput) => Promise<OperationResponse<ExecuteData>>
 
 /**
- * Where approvals of tier 1 and 2 calls are recorded. A person approves out of band; the agent cannot.
- * @category Code mode
- */
-export interface CodeApprovals {
-  /** Record a request and return its id. The same digest returns the same pending id. */
-  request(request: { tier: CodeTier; digest: string; script: string; reads: RetrieveInput[] }): string
-  /** Check an id against the call's digest. `approved` consumes it: an approval works once. */
-  check(id: string, digest: string): "approved" | "pending" | "denied" | "unknown" | "mismatch"
-}
-
-/**
  * Everything a code run can reach. Anything not listed here does not exist for the script.
  * @category Code mode
  */
@@ -132,8 +119,6 @@ export interface CodeHost {
   commit?: CommitFn
   /** Present when the host can execute. */
   execute?: ExecuteFn
-  /** Present when a person can approve; required for tiers 1 and 2. */
-  approvals?: CodeApprovals
   /** Highest tier the host allows. Default 0. */
   maxTier?: CodeTier
 }
