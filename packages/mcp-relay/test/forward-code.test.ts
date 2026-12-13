@@ -1,4 +1,9 @@
+import { mkdtempSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
+
+const home = mkdtempSync(path.join(os.tmpdir(), "ecp-forward-code-"))
 
 const code = vi.fn()
 const host = { client: { code }, home: "h", hostFile: {} }
@@ -16,7 +21,7 @@ describe("forwardCode", () => {
   it("resends a tier 0 call after the connection drops", async () => {
     code.mockReset()
     code.mockRejectedValueOnce(dropped()).mockResolvedValueOnce({ ok: true, data: { value: 1 } })
-    const out = await forwardCode({ home: "h", cwd: "." }, { script: "return 1" })
+    const out = await forwardCode({ home, cwd: "." }, { script: "return 1" })
     expect(out).toMatchObject({ ok: true })
     expect(code).toHaveBeenCalledTimes(2)
   })
@@ -24,7 +29,7 @@ describe("forwardCode", () => {
   it("never resends a tier 1 or 2 call after the connection drops", async () => {
     code.mockReset()
     code.mockRejectedValueOnce(dropped()).mockResolvedValueOnce({ ok: true, data: { value: 1 } })
-    const out = await forwardCode({ home: "h", cwd: "." }, { script: "return 1", tier: 2 })
+    const out = await forwardCode({ home, cwd: "." }, { script: "return 1", tier: 2 })
     expect(out).toMatchObject({ ok: false, error: { code: "ECP_HOST_UNAVAILABLE" } })
     expect(code).toHaveBeenCalledTimes(1)
   })
