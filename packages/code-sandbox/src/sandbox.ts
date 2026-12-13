@@ -110,6 +110,7 @@ async function runScript(
   let segmentStart = Date.now()
   let hostCallCount = 0
   const deferreds: Array<{ dispose(): void }> = []
+  const rejections: string[] = []
   runtime.setInterruptHandler(() => cpuMs + (Date.now() - segmentStart) > limits.timeoutMs)
   const timed = <T>(fn: () => T): T => {
     segmentStart = Date.now()
@@ -147,6 +148,7 @@ async function runScript(
       const deferred = context.newPromise()
       deferreds.push(deferred)
       const fail = (message: string): void => {
+        if (rejections.length < 5) rejections.push(message)
         if (closed) return
         const error = context.newError(message)
         deferred.reject(error)
@@ -247,6 +249,7 @@ async function runScript(
         warnings.push(`${count} ecp.retrieve call(s) were never awaited; their results and errors were dropped. Use await.`)
       }
     } else unawaited.error.dispose()
+    for (const message of rejections) warnings.push(`ecp.retrieve was rejected (${message}); if the script caught or dropped that, the failure is only reported here.`)
     if (!unawaited.error) unawaited.value.dispose()
     return { ok: true, data: { value, warnings } }
   } finally {

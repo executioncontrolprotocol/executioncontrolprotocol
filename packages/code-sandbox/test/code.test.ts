@@ -120,6 +120,13 @@ describe("code operation", () => {
     if (clean.ok) expect(clean.data.warnings).toBeUndefined()
   })
 
+  it("reports host rejections even when the script swallows them", async () => {
+    const out = await createCodeOperation(retrieve, { maxHostCalls: 1 })({
+      script: "await ecp.retrieve({ type: 'run' }); try { await ecp.retrieve({ type: 'run' }) } catch {} return 1",
+    })
+    expect(out).toMatchObject({ ok: true, data: { value: 1, warnings: [expect.stringMatching(/rejected.*more than 1/)] } })
+  })
+
   it("reports every failure as an envelope with context", async () => {
     const boom = (): Promise<OperationResponse<RetrieveData>> => Promise.reject(new Error("host exploded"))
     const pre = await createCodeOperation(boom)({ script: "return 1", reads: [{ type: "run" }] })
