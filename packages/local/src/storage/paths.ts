@@ -5,6 +5,23 @@ export const EXECUTION_FILE_MAX_BYTES = 2 * 1024 * 1024
 /** Max UTF-8 bytes for a `$script` file. @category Storage */
 export const SCRIPT_FILE_MAX_BYTES = 1 * 1024 * 1024
 
+const SAFE_SEGMENT = /^(?!\.\.?$)[A-Za-z0-9._-]{1,128}$/
+
+/**
+ * Reject ids that would leave their store folder. Ids come from callers (agents, HTTP, code mode),
+ * so every id-to-path helper checks them.
+ * @param id Stored id.
+ * @param nested Whether `/` may separate segments (config ids are `<plugin-short>/<name>`).
+ * @category Storage
+ */
+export function assertSafeId(id: string, nested = false): string {
+  const segments = typeof id === "string" ? (nested ? id.split("/") : [id]) : [""]
+  if (segments.some((segment) => !SAFE_SEGMENT.test(segment))) {
+    throw Object.assign(new Error(`Invalid id: ${JSON.stringify(id)?.slice(0, 80)}`), { code: "ECP_REQUEST_INVALID" })
+  }
+  return id
+}
+
 /**
  * Paths under `$ECP_HOME`.
  * @category Storage
@@ -22,17 +39,17 @@ export class HomePaths {
 
   /** Manifest path for one execution. */
   executionFile(id: string): string {
-    return path.join(this.executionsDir(), `${id}.ecp.json`)
+    return path.join(this.executionsDir(), `${assertSafeId(id)}.ecp.json`)
   }
 
   /** Folder for one stored execution's script files: `store/executions/<id>/`. */
   executionFolder(id: string): string {
-    return path.join(this.executionsDir(), id)
+    return path.join(this.executionsDir(), assertSafeId(id))
   }
 
   /** Meta path for one execution. */
   executionMeta(id: string): string {
-    return path.join(this.executionsDir(), `${id}.meta.json`)
+    return path.join(this.executionsDir(), `${assertSafeId(id)}.meta.json`)
   }
 
   /** `store/configs`. */
@@ -42,7 +59,7 @@ export class HomePaths {
 
   /** Config object path. */
   configFile(id: string): string {
-    return path.join(this.configsDir(), `${id}.json`)
+    return path.join(this.configsDir(), `${assertSafeId(id, true)}.json`)
   }
 
   /** `runs`. */
@@ -52,7 +69,7 @@ export class HomePaths {
 
   /** One run directory. */
   runDir(runId: string): string {
-    return path.join(this.runsDir(), runId)
+    return path.join(this.runsDir(), assertSafeId(runId))
   }
 
   /** `run.json`. */

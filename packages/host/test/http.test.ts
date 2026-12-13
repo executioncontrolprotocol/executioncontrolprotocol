@@ -100,6 +100,22 @@ describe("HttpApiEndpoint", () => {
     const done = await client.code({ script, tier: 2 })
     expect(done).toMatchObject({ ok: true, data: { value: "completed" } })
     if (done.ok) expect(done.data.hostCalls.map((call) => call.verb)).toEqual(["commit", "execute"])
+    const delayed = await client.commit({
+      type: "execution",
+      action: "create",
+      object: {
+        schema: "@executioncontrolprotocol.execution",
+        version: "2.0",
+        steps: [{ id: "wait", uses: "@executioncontrolprotocol/test.delay", input: { ms: 300 }, as: "out" }],
+      },
+    })
+    const delayId = (delayed as { data: { id: string } }).data.id
+    const slow = `return (await ecp.execute({ execution: { id: "${delayId}" } })).ok`
+    const burst = await Promise.all(Array.from({ length: 6 }, () => client.code({ script: slow, tier: 2 })))
+    const codes = burst.map((out) => (out.ok ? "ok" : out.error.code))
+    expect(codes.filter((code) => code === "ECP_CODE_BUSY").length).toBeGreaterThan(0)
+    expect(codes.filter((code) => code === "ok").length).toBeGreaterThan(0)
+    expect(await client.code({ script: "return 2" })).toMatchObject({ ok: true, data: { value: 2 } })
   })
 
   it("serves retrieve commit execute and rejects unauthorized callers", async () => {
@@ -107,6 +123,13 @@ describe("HttpApiEndpoint", () => {
     const client = new HostClient(baseUrl, token)
     const caps = await client.retrieve({ type: "capability", limit: 20 })
     expect(caps.ok).toBe(true)
+    for (const type of ["config", "run", "execution"] as const) {
+      const escaped = await client.retrieve({ type, id: "../../outside" })
+      expect(escaped, type).toMatchObject({ ok: false, error: { code: "ECP_REQUEST_INVALID" } })
+    }
+    const viaCode = await client.code({ script: "return reads[0].ok", reads: [{ type: "config", id: "../../outside" }] })
+    expect(viaCode).not.toMatchObject({ ok: true, data: { value: true } })
+    expect((await client.retrieve({ type: "capability", limit: 1 })).ok).toBe(true)
 
     const missing = await rawRequest({
       baseUrl,

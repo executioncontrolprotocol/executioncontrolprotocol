@@ -50,7 +50,19 @@ export async function forwardCode(
   input: CodeInput,
 ): Promise<OperationResponse<CodeData>> {
   const reads = input.reads?.map((read) => resolveRetrievePaths(read, options.cwd))
-  return withRetry(options, (host) => host.client.code(reads ? { ...input, reads } : input))
+  const call = (host: EnsuredHost) => host.client.code(reads ? { ...input, reads } : input)
+  if ((input.tier ?? 0) === 0) return withRetry(options, call)
+  // Writes may already have happened when the connection drops, so a tier 1 or 2 script is never resent.
+  return withRetry(options, call, {
+    onDrop: async () => ({
+      ok: false,
+      error: {
+        code: "ECP_HOST_UNAVAILABLE",
+        message: `The host connection dropped during a tier ${input.tier} code call. It was not resent, because commits or executes may already have happened.`,
+        suggestions: ["Check recent runs and executions with retrieve before running the script again."],
+      },
+    }),
+  })
 }
 
 /**

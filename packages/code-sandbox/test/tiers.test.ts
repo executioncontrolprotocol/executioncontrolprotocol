@@ -86,6 +86,91 @@ describe("code mode tiers", () => {
     expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({ output: expect.anything() }))
   })
 
+  it("accepts only known input fields and never secret or env markers", async () => {
+    const { host, commit, execute, retrieve } = makeHost()
+    const code = createCodeOperation(host)
+    const cases: Array<[string, RegExp]> = [
+      ["return await ecp.retrieve({ type: 'execution', filter: { dir: 'C:/' } })", /filter.dir/],
+      ["return await ecp.retrieve({ type: 'run', id: 'r', extra: 1 })", /"extra" is not available/],
+      ["return await ecp.commit({ type: 'execution', action: 'create', object: {}, extra: 1 })", /"extra" is not available/],
+      [
+        "return await ecp.commit({ type: 'execution', action: 'create', object: { steps: [{ input: { k: { $secret: 'K' } } }] } })",
+        /must not contain \$secret/,
+      ],
+      ["return await ecp.execute({ execution: { id: 'a' }, clientRequestId: 'mine' })", /"clientRequestId" is not available/],
+      ["return await ecp.execute({ execution: { id: 'a' }, input: { k: [{ $env: 'HOME' }] } })", /must not contain \$env/],
+      [
+        "let deep = {}; const top = deep; for (let i = 0; i < 80; i++) { deep.n = {}; deep = deep.n } return await ecp.execute({ execution: { id: 'a' }, input: top })",
+        /nested more than/,
+      ],
+    ]
+    for (const [script, message] of cases) {
+      const out = await code({ script, tier: 2 })
+      expect(out, script).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+      if (!out.ok) expect(out.error.message, script).toMatch(message)
+    }
+    expect(await code({ script: "return 1", reads: [{ type: "run", filter: { dir: "/" } } as never] })).toMatchObject({
+      ok: false,
+      error: { code: "ECP_REQUEST_INVALID" },
+    })
+    expect(commit).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+    expect(retrieve).not.toHaveBeenCalled()
+  })
+
+  it("keeps tracking and host inputs intact when the script replaces built-ins", async () => {
+    const { host, execute, retrieve } = makeHost()
+    const tamper = [
+      "Array.prototype.push = () => 0",
+      "Array.prototype.filter = () => []",
+      "Object.defineProperty(Array.prototype, '0', { set() {} })",
+      "Function.prototype.call = () => 0",
+      "Function.prototype.apply = () => 0",
+      "JSON.stringify = () => '{\"type\":\"config\"}'",
+      "Promise.prototype.then = function () { return this }",
+      "Object.freeze = (v) => v",
+    ].join("; ")
+    const out = await createCodeOperation(host)({
+      script: `${tamper}; ecp.retrieve({ type: 'run', id: 'r1' }); ecp.execute({ execution: { id: 'e' } }); return 1`,
+      tier: 2,
+    })
+    expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    if (!out.ok) expect(out.error.message).toMatch(/1 ecp.commit or ecp.execute call\(s\) were never awaited/)
+    expect(retrieve).toHaveBeenCalledWith({ type: "run", id: "r1" })
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ execution: { id: "e" } }))
+    const globals = await createCodeOperation(host)({
+      script:
+        "try { globalThis.ecp = null } catch {} try { delete globalThis.ecp } catch {} return [typeof ecp.retrieve, typeof globalThis.__host, typeof globalThis.__done]",
+    })
+    expect(globals).toMatchObject({ ok: true, data: { value: ["function", "undefined", "undefined"] } })
+  })
+
+  it("returns results and CPU timeouts without trusting the script's built-ins", async () => {
+    const { host } = makeHost()
+    const code = createCodeOperation(host)
+    expect(
+      await code({ script: "JSON.stringify = () => '1'; Promise.prototype.then = function () { return this }; return { a: [1] }" }),
+    ).toMatchObject({ ok: true, data: { value: { a: [1] } } })
+    const started = Date.now()
+    expect(
+      await code({ script: "JSON.stringify = () => { throw 1 }; await ecp.retrieve({ type: 'run' }); while (true) {}" }),
+    ).toMatchObject({ ok: false, error: { code: "ECP_CODE_TIMEOUT", message: expect.stringMatching(/CPU time/) } })
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(await code({ script: "return () => 1" })).toMatchObject({ ok: false, error: { code: "ECP_CODE_RESULT_INVALID" } })
+    expect(await code({ script: "const a = {}; a.a = a; return a" })).toMatchObject({
+      ok: false,
+      error: { code: "ECP_CODE_RESULT_INVALID", message: expect.stringMatching(/not JSON/) },
+    })
+  })
+
+  it("logs commits without echoing the committed object", async () => {
+    const { host } = makeHost()
+    const out = await createCodeOperation(host)({ script: writeScript, tier: 1 })
+    expect(out.ok && out.data.hostCalls).toEqual([
+      { verb: "commit", input: { type: "execution", action: "create" }, ok: true, size: expect.any(Number) },
+    ])
+  })
+
   it("stamps lineage on executes and logs every call", async () => {
     const { host, execute } = makeHost()
     const script =

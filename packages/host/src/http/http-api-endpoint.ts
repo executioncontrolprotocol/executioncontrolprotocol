@@ -58,6 +58,9 @@ export interface HttpApiEndpointOptions {
   codeLimits?: Partial<CodeLimits>
 }
 
+/** Each code run can hold a 64 MiB sandbox for minutes, so the host runs only a few at once. */
+const MAX_CONCURRENT_CODE_RUNS = 4
+
 type HealthStatus = "starting" | "ok" | "draining"
 
 /**
@@ -74,6 +77,7 @@ export class HttpApiEndpoint implements Endpoint {
   private readonly appRoot: string | undefined
   private readonly codeMaxTier: CodeTier
   private readonly codeLimits: Partial<CodeLimits>
+  private codeRunning = 0
   private server: Server | undefined
   private operations: Operations | undefined
   private workingCopyAccess: WorkingCopyAccess | undefined
@@ -261,7 +265,16 @@ export class HttpApiEndpoint implements Endpoint {
           this.writeJson(res, body.status, body.envelope)
           return
         }
+        if (this.codeRunning >= MAX_CONCURRENT_CODE_RUNS) {
+          const busy = refuse(
+            "ECP_CODE_BUSY",
+            `${MAX_CONCURRENT_CODE_RUNS} code mode scripts are already running on this host; wait for one to finish.`,
+          )
+          this.writeJson(res, statusForEnvelope(busy), busy)
+          return
+        }
         const ops = this.ops()
+        this.codeRunning += 1
         const envelope = await createCodeOperation(
           {
             retrieve: (read: RetrieveInput) => ops.retrieve(read),
@@ -270,7 +283,9 @@ export class HttpApiEndpoint implements Endpoint {
             maxTier: this.codeMaxTier,
           },
           this.codeLimits,
-        )(body.value as CodeInput)
+        )(body.value as CodeInput).finally(() => {
+          this.codeRunning -= 1
+        })
         this.writeJson(res, statusForEnvelope(envelope), envelope)
         return
       }

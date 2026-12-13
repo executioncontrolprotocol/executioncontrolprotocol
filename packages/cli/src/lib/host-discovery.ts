@@ -107,7 +107,7 @@ export function retryOnceIfHostStops(ops: OpsHandle, rediscover: () => Promise<O
     retrieve: withRetry((handle) => handle.retrieve),
     execute: withRetry((handle) => handle.execute),
     commit: withRetry((handle) => handle.commit),
-    code: withRetry((handle) => handle.code),
+    code: (input) => ((input.tier ?? 0) === 0 ? withRetry((handle) => handle.code)(input) : ops.code(input)),
   }
 }
 

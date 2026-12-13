@@ -222,6 +222,7 @@ JSON object). Unknown id → `ECP_PATCH_INVALID`. A patch that fails to apply �
 | `ECP_CODE_TIMEOUT` | Code mode script exceeded its time budget | 422 | 1 |
 | `ECP_CODE_RESULT_INVALID` | Code mode script result is not JSON or exceeds the size cap | 422 | 1 |
 | `ECP_CODE_TIER_DISABLED` | Code mode tier above the host ceiling, or the surface lacks commit or execute (tool layer only) | 403 | 1 |
+| `ECP_CODE_BUSY` | The host is already running its maximum of concurrent code mode scripts (4) | 429 | 1 |
 | `ECP_PLUGIN_LOAD_FAILED` | Plugin module failed to import or has no handler | — (in run) | 1 |
 | `ECP_PROVIDER_ERROR` | Upstream provider (HTTP / cloud SDK) returned an error | — (in run) | 1 |
 | `ECP_RUN_CANCELLED` | Run ended by cancel | — (in run) | 1 |

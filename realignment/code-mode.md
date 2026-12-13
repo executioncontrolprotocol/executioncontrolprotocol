@@ -59,6 +59,33 @@ explicit, and carries guardrails:
 - **Human approval is the client's.** The host keeps no approval store, ids or digests. Clients should prompt for every `code` call above tier 0; with auto-approve enabled in a client there is no per-call check, only the host ceiling. The in-process CLI has no commit or execute, so tiers above 0 are refused there.
 - **No secrets, ever.** Code mode has no way to read secrets, and a test pins that the package never references the secrets provider.
 
+## Hardening (implemented)
+
+- **Inputs are allowlisted.** `retrieve`: `type`, `id`, `query`, `filter`, `include`, `limit`, `format` (no `output`, no
+  `filter.dir`). `commit`: `type` (execution only), `action`, `id`, `object`, `patch`, `ifVersion`, `draft`, `scripts`.
+  `execute`: `execution` (`{ id }` only), `input`, `mode`, `wait`, `waitTimeoutMs`. Commit and execute inputs that
+  contain `$secret` or `$env` anywhere are refused.
+- **Stored ids cannot leave their folder.** Every id-to-path helper in local storage rejects `.`, `..`, separators and
+  other characters (`ECP_REQUEST_INVALID`). This also closes the same hole in the plain `retrieve` tool.
+- **The script cannot blind the host.** The `ecp` binding, unawaited-call counters and result delivery use intrinsics
+  captured before the script runs, so replacing `JSON`, `Promise.prototype`, `Array.prototype` or
+  `Function.prototype` cannot change what reaches the host, hide an unawaited write, or stall result delivery. The
+  host checks each verb against the tier, and CPU timeouts are detected by flag, not by parsing error text.
+- **Host faults never escape.** Every async callback into the sandbox is caught and reported as a script failure.
+- **Commits are logged by type, action and id only**, so the call log does not echo whole manifests back.
+- **At most 4 concurrent scripts per host** (`ECP_CODE_BUSY`), and tier 1 or 2 calls are never resent after a dropped
+  connection.
+
+Residual risks, accepted:
+
+- Tier 2 can run stored executions whose steps use configs holding credentials. The script can use those
+  credentials through the capability, as the agent already can with `execute`, but never reads the values. Run
+  records are redacted by value, so a capability that transforms a secret before returning it would defeat redaction;
+  that is a plugin concern.
+- A client with auto-approve turned on gives no per-call check above tier 0; only the host ceiling applies.
+- QuickJS runs synchronously, so one script can hold the host event loop for up to its CPU budget (2 s by default).
+- A script can hang itself (for example by awaiting a promise that never settles); the wall cap ends it.
+
 ## Separation from normal execution (hard rule)
 
 The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear in a normal execution, in

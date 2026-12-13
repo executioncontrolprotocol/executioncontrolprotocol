@@ -26,37 +26,99 @@ export const DEFAULT_CODE_LIMITS: CodeLimits = {
 
 const TIER_WALL_MS = 300_000
 
+// Installed before the script runs. Intrinsics are captured here so a script that replaces
+// built-ins (Array.prototype, JSON, Promise.prototype, Function.prototype.call) cannot blind the
+// unawaited-call tracking or change what reaches the host.
 const FREEZE_HELPER = `
-function __codeFreeze(value) {
-  if (value && typeof value === "object") {
-    Object.freeze(value)
-    for (const key of Object.keys(value)) __codeFreeze(value[key])
-  }
-  return value
-}
+Object.defineProperty(globalThis, "__codeFreeze", {
+  value: (() => {
+    const freeze = Object.freeze
+    const keys = Object.keys
+    const walk = (value) => {
+      if (value && typeof value === "object") {
+        freeze(value)
+        const own = keys(value)
+        for (let i = 0; i < own.length; i++) walk(value[own[i]])
+      }
+      return value
+    }
+    return walk
+  })(),
+})
 `
 
 const INSTALL_ECP = `
-(function (host, verbs) {
-  const calls = []
+(function (host, verbs, done) {
+  const stringify = JSON.stringify
+  const parse = JSON.parse
+  const apply = Reflect.apply
+  const then = Promise.prototype.then
+  const settle = Promise.prototype.finally
+  const deepFreeze = globalThis.__codeFreeze
+  let unusedReads = 0
+  let unusedWrites = 0
   const api = {}
-  for (const verb of verbs) {
+  for (let i = 0; i < verbs.length; i++) {
+    const verb = verbs[i]
+    const isRead = verb === "retrieve"
     api[verb] = (input) => {
-      const inner = host(verb, JSON.stringify(input === undefined ? null : input)).then((text) => __codeFreeze(JSON.parse(text)))
-      const call = { verb, used: false }
-      calls.push(call)
+      const inner = apply(then, host(verb, stringify(input === undefined ? null : input)), [(text) => deepFreeze(parse(text))])
+      let used = false
+      if (isRead) unusedReads++
+      else unusedWrites++
+      const use = () => {
+        if (used) return
+        used = true
+        if (isRead) unusedReads--
+        else unusedWrites--
+      }
       return {
-        then: (onFulfilled, onRejected) => { call.used = true; return inner.then(onFulfilled, onRejected) },
-        catch: (onRejected) => { call.used = true; return inner.catch(onRejected) },
-        finally: (onFinally) => { call.used = true; return inner.finally(onFinally) },
+        then: (onFulfilled, onRejected) => { use(); return apply(then, inner, [onFulfilled, onRejected]) },
+        catch: (onRejected) => { use(); return apply(then, inner, [undefined, onRejected]) },
+        finally: (onFinally) => { use(); return apply(settle, inner, [onFinally]) },
       }
     }
   }
-  globalThis.ecp = Object.freeze(api)
-  Object.defineProperty(globalThis, "__codeUnawaited", { value: () => calls.filter((call) => !call.used).map((call) => call.verb) })
-})(globalThis.__host, JSON.parse(globalThis.__verbs))
+  Object.defineProperty(globalThis, "ecp", { value: Object.freeze(api), enumerable: true })
+  Object.defineProperty(globalThis, "__codeUnawaited", { value: () => unusedReads + ":" + unusedWrites })
+  const text = (value) => (value === undefined ? undefined : String(value))
+  const fail = (error) => {
+    let detail = '{"message":"Script failed."}'
+    try {
+      detail = error && typeof error === "object" && typeof error.message === "string" && error.message !== ""
+        ? stringify({ name: text(error.name), message: error.message, stack: text(error.stack) })
+        : stringify({ thrown: error && typeof error === "object" ? stringify(error) : String(error) })
+    } catch {}
+    done(1, detail)
+  }
+  const finish = (value) => {
+    if (value === undefined) return done(3, "")
+    let encoded
+    try {
+      encoded = stringify(value)
+    } catch (error) {
+      let reason = "Result is not JSON."
+      try { reason = "Result is not JSON: " + String(error && error.message) } catch {}
+      return done(2, reason)
+    }
+    if (typeof encoded !== "string") return done(2, "Result is not JSON.")
+    done(0, encoded)
+  }
+  Object.defineProperty(globalThis, "__codeRun", {
+    value: (fn) => {
+      let promise
+      try {
+        promise = fn()
+      } catch (error) {
+        return fail(error)
+      }
+      apply(then, promise, [finish, fail])
+    },
+  })
+})(globalThis.__host, JSON.parse(globalThis.__verbs), globalThis.__done)
 delete globalThis.__host
 delete globalThis.__verbs
+delete globalThis.__done
 `
 
 let modulePromise: Promise<QuickJSWASMModule> | undefined
@@ -87,6 +149,21 @@ function errorText(dumped: unknown): string {
   return text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS)}...` : text
 }
 
+function thrownText(json: string): string {
+  try {
+    const parsed = JSON.parse(json) as { thrown?: string }
+    return typeof parsed.thrown === "string" ? errorText(parsed.thrown === "undefined" ? undefined : `Script threw ${parsed.thrown}`) : errorText(parsed)
+  } catch {
+    return "Script failed."
+  }
+}
+
+type Outcome =
+  | { kind: "value"; text: string }
+  | { kind: "error"; message: string }
+  | { kind: "invalid"; message: string }
+  | { kind: "none" }
+
 function classifyFailure(message: string, limits: CodeLimits): OperationResponse<never> {
   if (/interrupted/i.test(message)) {
     return refuse("ECP_CODE_TIMEOUT", `Script used more than ${limits.timeoutMs} ms of CPU time.`)
@@ -95,10 +172,42 @@ function classifyFailure(message: string, limits: CodeLimits): OperationResponse
   return refuse("ECP_CODE_FAILED", message)
 }
 
+const RETRIEVE_KEYS = new Set(["type", "id", "query", "filter", "include", "limit", "format"])
+const COMMIT_KEYS = new Set(["type", "action", "id", "object", "patch", "ifVersion", "draft", "scripts"])
+const EXECUTE_KEYS = new Set(["execution", "input", "mode", "wait", "waitTimeoutMs"])
+const MARKERS = new Set(["$" + "secret", "$" + "env"])
+const MAX_DEPTH = 64
+
+function unknownKey(input: object, allowed: Set<string>, verb: string): string | undefined {
+  const extra = Object.keys(input).find((key) => !allowed.has(key))
+  return extra === undefined ? undefined : `${verb} input field "${extra}" is not available in code mode.`
+}
+
+function findMarker(value: unknown, depth = 0): string | undefined {
+  if (!value || typeof value !== "object") return undefined
+  if (depth > MAX_DEPTH) return "nesting"
+  for (const [key, item] of Object.entries(value)) {
+    if (MARKERS.has(key)) return key
+    const found = findMarker(item, depth + 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+function markerProblem(value: unknown, verb: string): string | undefined {
+  const marker = findMarker(value)
+  if (marker === "nesting") return `${verb} input is nested more than ${MAX_DEPTH} levels deep.`
+  return marker ? `${verb} input must not contain ${marker}; code mode never reaches secrets or the environment.` : undefined
+}
+
 function checkReadInput(read: unknown): string | undefined {
   if (!read || typeof read !== "object" || Array.isArray(read)) return "Each read must be a retrieve input object."
   if ("output" in read) return "Reads must not set `output`; code mode never writes files."
-  return undefined
+  const filter = (read as RetrieveInput).filter
+  if (filter && typeof filter === "object" && "dir" in filter) {
+    return "Reads must not set `filter.dir`; code mode never reads the file system."
+  }
+  return unknownKey(read, RETRIEVE_KEYS, "retrieve")
 }
 
 type Verb = "retrieve" | "commit" | "execute"
@@ -122,7 +231,11 @@ async function runScript(
   let hostCallCount = 0
   const deferreds: Array<{ dispose(): void }> = []
   const rejections: string[] = []
-  runtime.setInterruptHandler(() => cpuMs + (Date.now() - segmentStart) > limits.timeoutMs)
+  let interrupted = false
+  runtime.setInterruptHandler(() => {
+    if (cpuMs + (Date.now() - segmentStart) > limits.timeoutMs) interrupted = true
+    return interrupted
+  })
   const timed = <T>(fn: () => T): T => {
     segmentStart = Date.now()
     try {
@@ -131,16 +244,35 @@ async function runScript(
       cpuMs += Date.now() - segmentStart
     }
   }
-  const runJobs = (): string | undefined => {
-    if (closed) return undefined
-    const jobs = timed(() => runtime.executePendingJobs())
-    if (jobs.error) {
-      const message = errorText(context.dump(jobs.error))
-      jobs.error.dispose()
-      return message
+  // The script may have replaced JSON or Error members, so reading an error object can itself fail.
+  const describe = (handle: QuickJSHandle): string => {
+    try {
+      return errorText(timed(() => context.dump(handle)))
+    } catch {
+      return "Script failed."
+    } finally {
+      handle.dispose()
     }
-    return undefined
   }
+  let finish: (outcome: Outcome) => void = () => {}
+  const settled = new Promise<Outcome>((resolve) => {
+    let finished = false
+    finish = (outcome) => {
+      if (finished) return
+      finished = true
+      resolve(outcome)
+    }
+  })
+  // Promise reaction jobs catch ordinary throws, so a job error is an uncatchable one (interrupt, memory).
+  const runJobs = (): void => {
+    if (closed) return
+    const jobs = timed(() => runtime.executePendingJobs())
+    if (jobs.error) finish({ kind: "error", message: describe(jobs.error) })
+  }
+  const failure = (message: string): OperationResponse<never> =>
+    interrupted
+      ? refuse("ECP_CODE_TIMEOUT", `Script used more than ${limits.timeoutMs} ms of CPU time.`)
+      : classifyFailure(message, limits)
   let wallTimer: ReturnType<typeof setTimeout> | undefined
   try {
     const setup = timed(() =>
@@ -162,10 +294,18 @@ async function runScript(
       const fail = (message: string): void => {
         if (rejections.length < 5) rejections.push(message)
         if (closed) return
-        const error = context.newError(message)
-        deferred.reject(error)
-        error.dispose()
-        runJobs()
+        try {
+          const error = context.newError(message)
+          deferred.reject(error)
+          error.dispose()
+          runJobs()
+        } catch {
+          // The context is out of memory or gone; the run fails on its own.
+        }
+      }
+      if (!verbs.includes(verb)) {
+        fail(`ecp.${String(verb)} is not available at this tier.`)
+        return deferred.handle
       }
       hostCallCount += 1
       if (hostCallCount > limits.maxHostCalls) {
@@ -179,20 +319,34 @@ async function runScript(
         fail(`ecp.${verb} input must be JSON.`)
         return deferred.handle
       }
-      bridge(verb, parsed).then(
-        (envelope) => {
-          if (closed) return
-          const text = context.newString(JSON.stringify(envelope))
-          deferred.resolve(text)
-          text.dispose()
-          runJobs()
-        },
-        (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
-      )
+      bridge(verb, parsed)
+        .then(
+          (envelope) => {
+            if (closed) return
+            const text = context.newString(JSON.stringify(envelope))
+            deferred.resolve(text)
+            text.dispose()
+            runJobs()
+          },
+          (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
+        )
+        .catch((error: unknown) =>
+          fail(`Code mode could not deliver the ecp.${verb} result: ${error instanceof Error ? error.message : String(error)}`),
+        )
       return deferred.handle
     })
     context.setProp(context.global, "__host", hostFn)
     hostFn.dispose()
+    const doneFn = context.newFunction("__done", (kindHandle, textHandle) => {
+      const kind = context.getNumber(kindHandle)
+      const text = context.typeof(textHandle) === "string" ? context.getString(textHandle) : ""
+      if (kind === 0) finish({ kind: "value", text })
+      else if (kind === 2) finish({ kind: "invalid", message: text })
+      else if (kind === 3) finish({ kind: "none" })
+      else finish({ kind: "error", message: thrownText(text) })
+    })
+    context.setProp(context.global, "__done", doneFn)
+    doneFn.dispose()
     const verbText = context.newString(JSON.stringify(verbs))
     context.setProp(context.global, "__verbs", verbText)
     verbText.dispose()
@@ -206,65 +360,47 @@ async function runScript(
 
     const call = timed(() =>
       context.evalCode(
-        `"use strict"; (async function () { const reads = globalThis.__codeReads; ${script}\n})()`,
+        `"use strict"; __codeRun(async function () { const reads = globalThis.__codeReads; ${script}\n})`,
       ),
     )
-    if (call.error) {
-      const message = errorText(context.dump(call.error))
-      call.error.dispose()
-      return classifyFailure(message, limits)
-    }
-    const settled = context.resolvePromise(call.value)
+    if (call.error) return failure(describe(call.error))
     call.value.dispose()
-    const jobFailure = runJobs()
-    if (jobFailure) return classifyFailure(jobFailure, limits)
+    runJobs()
     const wall = new Promise<"wall">((resolve) => {
       wallTimer = setTimeout(() => resolve("wall"), limits.wallMs)
     })
-    const winner = await Promise.race([settled, wall])
-    if (winner === "wall") {
+    const outcome = await Promise.race([settled, wall])
+    if (outcome === "wall") {
       return refuse("ECP_CODE_TIMEOUT", `Script did not finish within ${limits.wallMs} ms of wall time.`)
     }
-    if (winner.error) {
-      const message = errorText(context.dump(winner.error))
-      winner.error.dispose()
-      return classifyFailure(message, limits)
-    }
-    const valueHandle: QuickJSHandle = winner.value
-    const value: unknown = context.dump(valueHandle)
-    valueHandle.dispose()
-    if (value === undefined) {
+    if (outcome.kind === "error") return failure(outcome.message)
+    if (outcome.kind === "none") {
       return refuse("ECP_CODE_RESULT_INVALID", "Script must return a JSON value.", {
         suggestions: ["End the script with `return <value>`."],
       })
     }
-    let encoded: string
-    try {
-      encoded = JSON.stringify(value)
-    } catch (error) {
-      return refuse("ECP_CODE_RESULT_INVALID", error instanceof Error ? error.message : "Result is not JSON.")
-    }
-    if (encoded.length > limits.maxResultBytes) {
+    if (outcome.kind === "invalid") return refuse("ECP_CODE_RESULT_INVALID", outcome.message)
+    if (outcome.text.length > limits.maxResultBytes) {
       return refuse(
         "ECP_CODE_RESULT_INVALID",
-        `Result is ${encoded.length} characters; the cap is ${limits.maxResultBytes}.`,
+        `Result is ${outcome.text.length} characters; the cap is ${limits.maxResultBytes}.`,
         { suggestions: ["Return a summary, a count, or a slice instead of the full data."] },
       )
     }
+    const value: unknown = JSON.parse(outcome.text)
     const warnings: string[] = []
-    const unawaited = context.evalCode("__codeUnawaited()")
-    if (!unawaited.error) {
-      const dropped = context.dump(unawaited.value) as unknown
-      if (Array.isArray(dropped) && dropped.length > 0) {
-        const reads = dropped.filter((verb) => verb === "retrieve").length
-        unawaitedWrites.count = dropped.length - reads
-        if (reads > 0) {
-          warnings.push(`${reads} ecp.retrieve call(s) were never awaited; their results and errors were dropped. Use await.`)
-        }
+    const unawaited = timed(() => context.evalCode("__codeUnawaited()"))
+    if (unawaited.error) unawaited.error.dispose()
+    else {
+      const counts = context.typeof(unawaited.value) === "string" ? context.getString(unawaited.value) : ""
+      unawaited.value.dispose()
+      const [reads = 0, writes = 0] = counts.split(":").map(Number)
+      unawaitedWrites.count = writes
+      if (reads > 0) {
+        warnings.push(`${reads} ecp.retrieve call(s) were never awaited; their results and errors were dropped. Use await.`)
       }
-    } else unawaited.error.dispose()
+    }
     for (const message of rejections) warnings.push(`An ecp call was rejected (${message}); if the script caught or dropped that, the failure is only reported here.`)
-    if (!unawaited.error) unawaited.value.dispose()
     return { ok: true, data: { value, warnings } }
   } finally {
     closed = true
@@ -284,7 +420,7 @@ function checkCommit(input: unknown): string | undefined {
   }
   if ("path" in commit) return "ecp.commit must not set `path`; code mode never reads or writes files."
   if ("output" in commit) return "ecp.commit must not set `output`; code mode never writes files."
-  return undefined
+  return unknownKey(commit, COMMIT_KEYS, "ecp.commit") ?? markerProblem(commit, "ecp.commit")
 }
 
 function checkExecute(input: unknown): string | undefined {
@@ -297,7 +433,7 @@ function checkExecute(input: unknown): string | undefined {
   if (typeof execution?.id !== "string" || keys.length !== 1) {
     return "ecp.execute runs a stored execution only: pass { execution: { id } }. Commit it first with ecp.commit."
   }
-  return undefined
+  return unknownKey(run, EXECUTE_KEYS, "ecp.execute") ?? markerProblem(run, "ecp.execute")
 }
 
 function gateTier(host: CodeHost, tier: 1 | 2): OperationResponse<never> | undefined {
@@ -347,6 +483,9 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       const gate = gateTier(host, tier as 1 | 2)
       if (gate) return gate
     }
+    const verbs: Verb[] = ["retrieve"]
+    if (tier >= 1) verbs.push("commit")
+    if (tier >= 2) verbs.push("execute")
     const runId = randomUUID()
     const hostCalls: CodeHostCall[] = []
     const startedRuns = new Set<string>()
@@ -374,8 +513,9 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
         if (problem) throw new Error(problem)
         commits += 1
         if (commits > limits.maxCommits) throw new Error(`ecp.commit was called more than ${limits.maxCommits} times.`)
-        const envelope = await (host.commit as NonNullable<CodeHost["commit"]>)(call as CommitInput)
-        record(verb, call, envelope)
+        const commit = call as CommitInput
+        const envelope = await (host.commit as NonNullable<CodeHost["commit"]>)(commit)
+        record(verb, { type: commit.type, action: commit.action, ...(commit.id ? { id: commit.id } : {}) }, envelope)
         return envelope
       }
       const problem = checkExecute(call)
@@ -423,9 +563,6 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       const note = `Host calls before the failure: ${hostCalls.length}${failed ? ` (${failed} failed)` : ""}; ${Date.now() - started} ms elapsed.${lineage}`
       return { ok: false, error: { ...failure.error, suggestions: [...(failure.error.suggestions ?? []), note] } }
     }
-    const verbs: Verb[] = ["retrieve"]
-    if (tier >= 1) verbs.push("commit")
-    if (tier >= 2) verbs.push("execute")
     try {
       const results: unknown[] = []
       for (const read of readInputs as RetrieveInput[]) results.push(await bridge("retrieve", read))
