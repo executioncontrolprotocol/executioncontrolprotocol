@@ -1,6 +1,6 @@
 # Code mode: a sandboxed ECP API for agent-written code
 
-**Status:** exploration, not yet agreed. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
+**Status:** phase 2 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool: tier 0, pre-resolved reads); later phases are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
 that works over ECP data (runs, steps, errors, traces) without round-tripping that data through the model, in a way that
 runs the same in Node hosts and in a browser host, and is not an OS escape hatch.
 

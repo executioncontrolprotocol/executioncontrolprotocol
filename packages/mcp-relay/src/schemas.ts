@@ -1,3 +1,4 @@
+import codeInput from "@executioncontrolprotocol/code-sandbox/schemas/code.input.schema.json" with { type: "json" }
 import commitInput from "@executioncontrolprotocol/protocol/schemas/commit.input.schema.json" with { type: "json" }
 import executeInput from "@executioncontrolprotocol/protocol/schemas/execute.input.schema.json" with { type: "json" }
 import retrieveInput from "@executioncontrolprotocol/protocol/schemas/retrieve.input.schema.json" with { type: "json" }
@@ -36,3 +37,9 @@ export const executeInputSchema = asToolInputSchema(executeInput as Record<strin
  * @category MCP
  */
 export const commitInputSchema = asToolInputSchema(commitInput as Record<string, unknown>)
+
+/**
+ * Code mode input schema for the MCP tool.
+ * @category MCP
+ */
+export const codeInputSchema = asToolInputSchema(codeInput as Record<string, unknown>)

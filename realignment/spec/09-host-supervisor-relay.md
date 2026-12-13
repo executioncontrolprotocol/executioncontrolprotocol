@@ -120,8 +120,11 @@ with `host.json` on clean and idle stop.
 ## MCP relay (`mcp-relay`)
 
 - `ecp mcp start` runs `startRelay({ cwd: process.cwd() })`: an MCP server over stdio
-  (`@modelcontextprotocol/sdk`, server name `ecp`, version = package version) with exactly three
-  tools: `retrieve`, `execute`, `commit`. No resources, prompts or other tools.
+  (`@modelcontextprotocol/sdk`, server name `ecp`, version = package version) with exactly four
+  tools: `retrieve`, `execute`, `commit` and `code`. No resources, prompts or other tools.
+  `code` is tool-layer code mode (`realignment/code-mode.md`): a QuickJS script over pre-resolved
+  `retrieve` reads, served by `POST /v1/code`. It is not an operation of the execution engine and no
+  execution, transform or expression can reach it.
 - Tool `inputSchema` = the operation input schemas from `protocol` (06). Those schemas include
   `path` (a working copy to save), `draft` and `scripts` on `commit`, and `filter.dir` plus
   `include: ["scripts"]` on `retrieve` (which has no `path`: it reads storage only). The `execution` field allows an inline

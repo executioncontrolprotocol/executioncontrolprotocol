@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  CODE_DESCRIPTION,
   COMMIT_DESCRIPTION,
   EXECUTE_DESCRIPTION,
   RETRIEVE_DESCRIPTION,
@@ -11,6 +12,7 @@ describe("tool descriptions", () => {
       retrieve: RETRIEVE_DESCRIPTION,
       execute: EXECUTE_DESCRIPTION,
       commit: COMMIT_DESCRIPTION,
+      code: CODE_DESCRIPTION,
     }).toMatchSnapshot()
   })
 

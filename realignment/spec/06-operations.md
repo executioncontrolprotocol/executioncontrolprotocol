@@ -218,6 +218,9 @@ JSON object). Unknown id → `ECP_PATCH_INVALID`. A patch that fails to apply �
 | `ECP_EXPR_RESULT_INVALID` | Non-boolean in a control position, or non-JSON value | — (in run) | 1 |
 | `ECP_SCRIPT_FAILED` | Transform script threw or exceeded memory | — (in run) | 1 |
 | `ECP_SCRIPT_TIMEOUT` | Transform script exceeded 1000 ms | — (in run) | 1 |
+| `ECP_CODE_FAILED` | Code mode script threw, or its reads could not be resolved (tool layer only, never in a run) | 422 | 1 |
+| `ECP_CODE_TIMEOUT` | Code mode script exceeded its time budget | 422 | 1 |
+| `ECP_CODE_RESULT_INVALID` | Code mode script result is not JSON or exceeds the size cap | 422 | 1 |
 | `ECP_PLUGIN_LOAD_FAILED` | Plugin module failed to import or has no handler | — (in run) | 1 |
 | `ECP_PROVIDER_ERROR` | Upstream provider (HTTP / cloud SDK) returned an error | — (in run) | 1 |
 | `ECP_RUN_CANCELLED` | Run ended by cancel | — (in run) | 1 |

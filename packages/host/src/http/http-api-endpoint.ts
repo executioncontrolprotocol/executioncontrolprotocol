@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
+import { createCodeOperation, type CodeInput } from "@executioncontrolprotocol/code-sandbox"
 import { createWorkingCopyAccess, type Operations, type ServiceContext, type WorkingCopyAccess } from "@executioncontrolprotocol/engine"
 import { readRunArtifactForHttp } from "@executioncontrolprotocol/local"
 import {
@@ -185,7 +186,7 @@ export class HttpApiEndpoint implements Endpoint {
 
       if (
         method === "POST" &&
-        (pathName === "/v1/retrieve" || pathName === "/v1/execute" || pathName === "/v1/commit")
+        (pathName === "/v1/retrieve" || pathName === "/v1/execute" || pathName === "/v1/commit" || pathName === "/v1/code")
       ) {
         this.activity.touch()
       }
@@ -238,6 +239,17 @@ export class HttpApiEndpoint implements Endpoint {
           return
         }
         const envelope = await this.ops().commit(body.value as CommitInput)
+        this.writeJson(res, statusForEnvelope(envelope), envelope)
+        return
+      }
+      if (method === "POST" && pathName === "/v1/code") {
+        const body = await readJsonBody(req)
+        if (!body.ok) {
+          this.writeJson(res, body.status, body.envelope)
+          return
+        }
+        const retrieve = (read: RetrieveInput) => this.ops().retrieve(read)
+        const envelope = await createCodeOperation(retrieve)(body.value as CodeInput)
         this.writeJson(res, statusForEnvelope(envelope), envelope)
         return
       }

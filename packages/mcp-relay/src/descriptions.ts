@@ -33,3 +33,14 @@ export const COMMIT_DESCRIPTION = [
   "Execution create takes no id: storage assigns one and returns it; update and delete need that id and the stored integer ifVersion.",
   "Secrets are never passed through this tool — store values with `ecp config secrets set` and reference them from config objects.",
 ].join(" ")
+
+/**
+ * @category MCP
+ */
+export const CODE_DESCRIPTION = [
+  "Run JavaScript over ECP data without sending that data through the model.",
+  "List the retrieve inputs you need in reads (same shape as the retrieve tool, for example { type: \"run\", id }); the host resolves them first.",
+  "The script is a function body with a frozen `reads` array (one { ok, data | error } envelope per read) and ends with `return <small JSON value>`.",
+  "There is no network, filesystem, clock or timers, and no way to execute or commit from the script.",
+  "Use it to summarise, filter or compare large runs, steps, errors and traces; results over 256 KiB are refused.",
+].join(" ")

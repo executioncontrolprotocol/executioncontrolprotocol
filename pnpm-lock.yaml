@@ -209,6 +209,15 @@ importers:
         specifier: 'catalog:'
         version: 5.9.3
 
+  packages/code-sandbox:
+    dependencies:
+      '@executioncontrolprotocol/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      quickjs-emscripten:
+        specifier: 0.31.0
+        version: 0.31.0
+
   packages/engine:
     dependencies:
       '@executioncontrolprotocol/protocol':
@@ -242,6 +251,9 @@ importers:
       '@executioncontrolprotocol/app':
         specifier: workspace:*
         version: link:../app
+      '@executioncontrolprotocol/code-sandbox':
+        specifier: workspace:*
+        version: link:../code-sandbox
       '@executioncontrolprotocol/core':
         specifier: workspace:*
         version: link:../../plugins/plugin-core
@@ -295,6 +307,9 @@ importers:
 
   packages/mcp-relay:
     dependencies:
+      '@executioncontrolprotocol/code-sandbox':
+        specifier: workspace:*
+        version: link:../code-sandbox
       '@executioncontrolprotocol/host':
         specifier: workspace:*
         version: link:../host

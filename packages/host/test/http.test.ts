@@ -43,6 +43,38 @@ describe("HttpApiEndpoint", () => {
     baseUrl = host.url!
   }
 
+  it("serves code mode over reads and rejects unauthorized callers", async () => {
+    await start()
+    const client = new HostClient(baseUrl, token)
+    const out = await client.code({
+      script: "return reads[0].data.items.length > 0",
+      reads: [{ type: "capability", limit: 5 }],
+    })
+    expect(out).toMatchObject({ ok: true, data: { value: true } })
+    const failed = await client.code({ script: "throw new Error(\"nope\")" })
+    expect(failed).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    const bad = await rawRequest({
+      baseUrl,
+      method: "POST",
+      path: "/v1/code",
+      headers: { Host: new URL(baseUrl).host, "Content-Type": "application/json" },
+      body: JSON.stringify({ script: "return 1" }),
+    })
+    expect(bad.status).toBe(401)
+    const invalid = await rawRequest({
+      baseUrl,
+      method: "POST",
+      path: "/v1/code",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Host: new URL(baseUrl).host,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ script: "" }),
+    })
+    expect(invalid.status).toBe(400)
+  })
+
   it("serves retrieve commit execute and rejects unauthorized callers", async () => {
     await start()
     const client = new HostClient(baseUrl, token)

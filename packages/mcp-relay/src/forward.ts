@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
+import type { CodeData, CodeInput } from "@executioncontrolprotocol/code-sandbox"
 import type {
   CommitInput,
   ExecuteData,
@@ -38,6 +39,18 @@ export async function forwardCommit(
 ): Promise<OperationResponse<unknown>> {
   const input = resolveCommitPaths(raw, options.cwd)
   return withRetry(options, (host) => host.client.commit(input))
+}
+
+/**
+ * Forward code mode: the host resolves reads, then runs the sandbox.
+ * @category MCP
+ */
+export async function forwardCode(
+  options: EnsureHostOptions & { cwd: string },
+  input: CodeInput,
+): Promise<OperationResponse<CodeData>> {
+  const reads = input.reads?.map((read) => resolveRetrievePaths(read, options.cwd))
+  return withRetry(options, (host) => host.client.code(reads ? { ...input, reads } : input))
 }
 
 /**

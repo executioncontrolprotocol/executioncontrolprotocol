@@ -71,7 +71,8 @@ Full picture, vocabulary and diagrams: `REALIGNMENT-PLAN.md`. Architecture summa
 | `packages/formatters` | JSON and TOON formatters |
 | `packages/host` | Local host, HTTP API, supervisor |
 | `packages/cli` | `ecp` CLI |
-| `packages/mcp-relay` | Stdio MCP relay (three tools) |
+| `packages/code-sandbox` | Code mode: tool-layer QuickJS scripts over retrieve data (never imported by executions) |
+| `packages/mcp-relay` | Stdio MCP relay (retrieve, execute, commit, code) |
 | `packages/app` | Visual App (`/app/`) |
 | `packages/plugin-sdk` | `definePlugin` / `capability` |
 | `plugins/plugin-test` | Harness capabilities (reference plugin) |
