@@ -46,8 +46,12 @@ export interface CodeData {
  * @category Code mode
  */
 export interface CodeLimits {
-  /** CPU deadline for the script in milliseconds. */
+  /** CPU time the script may use in milliseconds. Time spent awaiting host calls is not counted. */
   timeoutMs: number
+  /** Wall-clock cap for the whole script, including awaited host calls. */
+  wallMs: number
+  /** Maximum number of `ecp.retrieve` calls from inside the script. */
+  maxHostCalls: number
   /** Runtime memory cap in bytes. */
   memoryBytes: number
   /** Maximum JSON length of the returned value. */

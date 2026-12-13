@@ -1,6 +1,6 @@
 # Code mode: a sandboxed ECP API for agent-written code
 
-**Status:** phase 2 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool: tier 0, pre-resolved reads); later phases are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
+**Status:** phases 2 and 3 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool, `ecp code`: tier 0, pre-resolved reads plus async `ecp.retrieve`); later phases are plan only. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
 that works over ECP data (runs, steps, errors, traces) without round-tripping that data through the model, in a way that
 runs the same in Node hosts and in a browser host, and is not an OS escape hatch.
 
@@ -92,7 +92,7 @@ The escape hatch (`ecp` API, tiers, async host calls) must not be able to appear
 
 - **Phase 1, pre-resolved reads.** The call declares what it needs (for example `reads: [{ run: "<id>" }]`); the host
   resolves those before QuickJS starts and passes them as frozen input. No async bridge, deterministic.
-- **Phase 2, async `ecp.retrieve`.** The sandbox calls back during execution, for exploratory reads.
+- **Phase 2, async `ecp.retrieve`** (implemented). The script is an async function body; `ecp.retrieve` returns a frozen envelope, is capped at 50 calls, rejects `output`, and awaiting it does not count against the CPU budget (a separate wall cap applies).
 - **Phase 3, tiers 1 and 2** behind explicit permission.
 
 ## Hosts and the browser

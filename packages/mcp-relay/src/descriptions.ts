@@ -40,7 +40,7 @@ export const COMMIT_DESCRIPTION = [
 export const CODE_DESCRIPTION = [
   "Run JavaScript over ECP data without sending that data through the model.",
   "List the retrieve inputs you need in reads (same shape as the retrieve tool, for example { type: \"run\", id }); the host resolves them first.",
-  "The script is a function body with a frozen `reads` array (one { ok, data | error } envelope per read) and ends with `return <small JSON value>`.",
+  "The script is an async function body with a frozen `reads` array (one { ok, data | error } envelope per read), may `await ecp.retrieve({ ... })` for more reads (max 50), and ends with `return <small JSON value>`.",
   "There is no network, filesystem, clock or timers, and no way to execute or commit from the script.",
   "Use it to summarise, filter or compare large runs, steps, errors and traces; results over 256 KiB are refused.",
 ].join(" ")

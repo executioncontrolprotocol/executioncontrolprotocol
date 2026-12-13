@@ -45,7 +45,7 @@ describe("code operation", () => {
   it("exposes no host globals", async () => {
     const out = await createCodeOperation(retrieve)({
       script:
-        "return [typeof ecp, typeof fetch, typeof require, typeof process, typeof setTimeout, typeof console, typeof Date.now, typeof globalThis.__ecpInput]",
+        "return [typeof ecp.retrieve === 'function' ? 'undefined' : 'bad', typeof fetch, typeof require, typeof process, typeof setTimeout, typeof console, typeof Date.now, typeof globalThis.__ecpInput]",
     })
     expect(out).toMatchObject({
       ok: true,
@@ -72,6 +72,43 @@ describe("code operation", () => {
     expect(
       await code({ script: "return 1", reads: [{ type: "run", output: { path: "/tmp/x" } }] }),
     ).toMatchObject({ ok: false, error: { code: "ECP_REQUEST_INVALID" } })
+  })
+
+  it("awaits ecp.retrieve inside the script and logs each call", async () => {
+    const out = await createCodeOperation(retrieve)({
+      script:
+        "const a = await ecp.retrieve({ type: 'run', id: 'r1' }); const b = await ecp.retrieve({ type: 'run', id: 'missing' }); return [a.ok, b.error.code]",
+    })
+    expect(out).toMatchObject({ ok: true, data: { value: [true, "ECP_NOT_FOUND"] } })
+    if (out.ok) expect(out.data.hostCalls).toHaveLength(2)
+  })
+
+  it("freezes ecp.retrieve results and refuses output", async () => {
+    const frozen = await createCodeOperation(retrieve)({
+      script: "const a = await ecp.retrieve({ type: 'run' }); a.data.x = 1; return 1",
+    })
+    expect(frozen).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    const output = await createCodeOperation(retrieve)({
+      script: "return await ecp.retrieve({ type: 'run', output: { path: '/tmp/x' } })",
+    })
+    expect(output).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+  })
+
+  it("limits host calls and does not count wait time as CPU", async () => {
+    const slow = (input: RetrieveInput): Promise<OperationResponse<RetrieveData>> =>
+      new Promise((resolve) => setTimeout(() => resolve(retrieve(input)), 80))
+    const waited = await createCodeOperation(slow, { timeoutMs: 40 })({
+      script: "await ecp.retrieve({ type: 'run' }); await ecp.retrieve({ type: 'run' }); return 1",
+    })
+    expect(waited).toMatchObject({ ok: true, data: { value: 1 } })
+    const capped = await createCodeOperation(retrieve, { maxHostCalls: 1 })({
+      script: "await ecp.retrieve({ type: 'run' }); await ecp.retrieve({ type: 'run' }); return 1",
+    })
+    expect(capped).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
+    const wall = await createCodeOperation(slow, { wallMs: 30 })({
+      script: "await ecp.retrieve({ type: 'run' }); return 1",
+    })
+    expect(wall).toMatchObject({ ok: false, error: { code: "ECP_CODE_TIMEOUT" } })
   })
 
   it("reports script errors with the thrown message", async () => {

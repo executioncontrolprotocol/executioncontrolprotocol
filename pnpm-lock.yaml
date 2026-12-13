@@ -171,6 +171,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@executioncontrolprotocol/code-sandbox':
+        specifier: workspace:*
+        version: link:../code-sandbox
       '@executioncontrolprotocol/engine':
         specifier: workspace:*
         version: link:../engine

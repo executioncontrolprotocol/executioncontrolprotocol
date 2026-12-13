@@ -1,3 +1,4 @@
+import { createCodeOperation, type CodeData, type CodeInput } from "@executioncontrolprotocol/code-sandbox"
 import { spawn } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -28,6 +29,8 @@ export interface OpsHandle {
   execute(input: ExecuteInput): Promise<OperationResponse<ExecuteData>>
   /** Run commit. */
   commit(input: CommitInput): Promise<OperationResponse<CommitData>>
+  /** Run code mode (tier 0: reads only). */
+  code(input: CodeInput): Promise<OperationResponse<CodeData>>
   /** Release in-process resources. */
   close(): Promise<void>
   /** Bound host URL when warm. */
@@ -100,6 +103,7 @@ export function retryOnceIfHostStops(ops: OpsHandle, rediscover: () => Promise<O
     retrieve: withRetry((handle) => handle.retrieve),
     execute: withRetry((handle) => handle.execute),
     commit: withRetry((handle) => handle.commit),
+    code: withRetry((handle) => handle.code),
   }
 }
 
@@ -202,6 +206,7 @@ async function tryWarm(home: string, waitMs = HEALTH_BUDGET_MS): Promise<OpsHand
         retrieve: (input) => client.retrieve(input),
         execute: (input) => client.execute(input),
         commit: (input) => client.commit(input),
+        code: (input) => client.code(input),
         close: async () => undefined,
         url: baseUrl,
         token: file.token,
@@ -220,6 +225,7 @@ async function tryWarm(home: string, waitMs = HEALTH_BUDGET_MS): Promise<OpsHand
             retrieve: (input) => client.retrieve(input),
             execute: (input) => client.execute(input),
             commit: (input) => client.commit(input),
+            code: (input) => client.code(input),
             close: async () => undefined,
             url: baseUrl,
             token: file.token,
@@ -241,6 +247,7 @@ function wrapInProcess(host: LocalHost): OpsHandle {
     retrieve: (input) => host.operations.retrieve(input),
     execute: (input) => host.operations.execute(input),
     commit: (input) => host.operations.commit(input),
+    code: createCodeOperation((read) => host.operations.retrieve(read)),
     close: () => host.stop(),
   }
 }
