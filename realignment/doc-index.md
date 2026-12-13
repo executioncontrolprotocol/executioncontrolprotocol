@@ -16,7 +16,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | --- | --- |
 | Top-level docs | 9 |
 | Agent rules | 13 |
-| Plan / phases / spec | 37 |
+| Plan / phases / spec | 38 |
 | Package READMEs | 10 |
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
@@ -51,6 +51,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.cursor/rules/typescript.mdc` | Agent rules | current |
 | `realignment/README.md` | Plan / phases / spec | current |
 | `realignment/app-canvas-editing.md` | Plan / phases / spec | current |
+| `realignment/connections.md` | Plan / phases / spec | current |
 | `realignment/doc-index.md` | Plan / phases / spec | current |
 | `realignment/evidence/a10-localize-banner.md` | Plan / phases / spec | current |
 | `realignment/file-access.md` | Plan / phases / spec | current |
