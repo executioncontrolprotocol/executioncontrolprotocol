@@ -345,6 +345,138 @@
       ],
       "strict": true
     },
+    "config:host:list": {
+      "aliases": [],
+      "args": {},
+      "description": "List every host setting with its stored value, or default when unset.",
+      "enableJsonFlag": false,
+      "examples": [
+        {
+          "command": "<%= config.bin %> config host list",
+          "description": "Shows what code mode may do on this host and the budgets in force after the next restart."
+        }
+      ],
+      "flags": {
+        "json": {
+          "allowNo": false,
+          "description": "Print one JSON object on stdout: { ok: true, data } on success, { ok: false, error } on failure (exit code non-zero).",
+          "name": "json",
+          "type": "boolean"
+        }
+      },
+      "hasDynamicHelp": false,
+      "hiddenAliases": [],
+      "id": "config:host:list",
+      "isESM": true,
+      "pluginAlias": "@executioncontrolprotocol/cli",
+      "pluginName": "@executioncontrolprotocol/cli",
+      "pluginType": "core",
+      "relativePath": [
+        "dist",
+        "commands",
+        "config",
+        "host",
+        "list.js"
+      ],
+      "strict": true
+    },
+    "config:host:set": {
+      "aliases": [],
+      "args": {
+        "key": {
+          "description": "Setting name, for example code.access. See ecp config host list.",
+          "name": "key",
+          "required": true
+        },
+        "value": {
+          "description": "Value to store. Omit when using --env.",
+          "name": "value"
+        }
+      },
+      "description": "Set a host setting in $ECP_HOME/host.config.json, as a value or as an environment variable read when the host starts.",
+      "enableJsonFlag": false,
+      "examples": [
+        {
+          "command": "<%= config.bin %> config host set code.access execute",
+          "description": "Lets code mode scripts commit and run stored executions on this host."
+        },
+        {
+          "command": "<%= config.bin %> config host set code.wallMs --env CODE_WALL_MS",
+          "description": "Reads the code mode wall-clock cap from the CODE_WALL_MS environment variable when the host starts."
+        }
+      ],
+      "flags": {
+        "env": {
+          "description": "Store { \"$env\": NAME }: the host reads this environment variable at start.",
+          "hasDynamicHelp": false,
+          "multiple": false,
+          "name": "env",
+          "type": "option"
+        },
+        "json": {
+          "allowNo": false,
+          "description": "Print one JSON object on stdout: { ok: true, data } on success, { ok: false, error } on failure (exit code non-zero).",
+          "name": "json",
+          "type": "boolean"
+        }
+      },
+      "hasDynamicHelp": false,
+      "hiddenAliases": [],
+      "id": "config:host:set",
+      "isESM": true,
+      "pluginAlias": "@executioncontrolprotocol/cli",
+      "pluginName": "@executioncontrolprotocol/cli",
+      "pluginType": "core",
+      "relativePath": [
+        "dist",
+        "commands",
+        "config",
+        "host",
+        "set.js"
+      ],
+      "strict": true
+    },
+    "config:host:unset": {
+      "aliases": [],
+      "args": {
+        "key": {
+          "description": "Setting name, for example code.access.",
+          "name": "key",
+          "required": true
+        }
+      },
+      "description": "Remove a host setting so the default applies; exit 2 when it is not set.",
+      "enableJsonFlag": false,
+      "examples": [
+        {
+          "command": "<%= config.bin %> config host unset code.access",
+          "description": "Returns code mode to read-only access after the next host restart."
+        }
+      ],
+      "flags": {
+        "json": {
+          "allowNo": false,
+          "description": "Print one JSON object on stdout: { ok: true, data } on success, { ok: false, error } on failure (exit code non-zero).",
+          "name": "json",
+          "type": "boolean"
+        }
+      },
+      "hasDynamicHelp": false,
+      "hiddenAliases": [],
+      "id": "config:host:unset",
+      "isESM": true,
+      "pluginAlias": "@executioncontrolprotocol/cli",
+      "pluginName": "@executioncontrolprotocol/cli",
+      "pluginType": "core",
+      "relativePath": [
+        "dist",
+        "commands",
+        "config",
+        "host",
+        "unset.js"
+      ],
+      "strict": true
+    },
     "config:secrets:list": {
       "aliases": [],
       "args": {},

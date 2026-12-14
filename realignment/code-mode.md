@@ -40,7 +40,8 @@ JS in QuickJS, but it sees only its step input, so the agent would have to paste
 
 Every script gets the same API: `ecp.retrieve`, `ecp.commit` and `ecp.execute`. The call carries no permission
 input; an agent asking for more access would only get it by asking. What works is set by whoever runs the host, with
-`ECP_CODE_ACCESS`:
+`ecp config host set code.access ...` (stored in `$ECP_HOME/host.config.json`, applied on host restart; the value may
+be `{ "$env": "NAME" }` to read it from the host's environment):
 
 | Access | Allows | Use |
 | --- | --- | --- |
@@ -61,7 +62,7 @@ cannot be pushed out. Once `execute` works, a script can read data and send it t
 - **Top level only, by construction.** Because code mode is not part of executions, an execution started from a script
   is an ordinary execution with no way back into the sandbox. Call depth is exactly one without any depth counter or
   flag to get wrong.
-- **Budgets.** Defaults allow normal work and are overridable by the host: 20 commits, 10 executes, 50 host calls, 120 s wall time for every script (`ECP_CODE_MAX_COMMITS`, `ECP_CODE_MAX_EXECUTES`, `ECP_CODE_MAX_HOST_CALLS`, `ECP_CODE_WALL_MS`).
+- **Budgets.** Defaults allow normal work and are overridable by the host: 20 commits, 10 executes, 50 host calls, 120 s wall time for every script (`code.maxCommits`, `code.maxExecutes`, `code.maxHostCalls`, `code.wallMs` in `ecp config host`).
 - **Lineage.** Executions started from a script carry `clientRequestId` of `code:RUNID:N`; on failure or timeout started runs are cancelled best effort, and unawaited writes fail the call.
 - **Human approval is the client's.** The host keeps no approval store, ids or digests. With auto-approve enabled in a client there is no per-call check, only the host access setting. The in-process CLI has no commit or execute, so those calls are refused there.
 - **No secrets, ever.** Code mode has no way to read secrets, and a test pins that the package never references the secrets provider.

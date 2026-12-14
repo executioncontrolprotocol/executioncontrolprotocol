@@ -43,6 +43,6 @@ export const CODE_DESCRIPTION = [
   "The script is an async function body with a frozen `reads` array (one { ok, data | error } envelope per read), may `await ecp.retrieve({ ... })` for more reads (max 50), and ends with `return <small JSON value>`.",
   "There is no network, filesystem, clock or timers, and no way to read secrets.",
   "Scripts may also await ecp.commit({ type: \"execution\", ... }) (executions only, never configs) and await ecp.execute({ execution: { id } }) (stored executions only, started with clientRequestId code:<runId>:<n>).",
-  "Whether commit and execute work is set by the host owner (ECP_CODE_ACCESS: read by default, write, or execute); a call the host does not allow returns ECP_CODE_ACCESS_DISABLED, and the result reports the access the script used. Await every ecp call; unawaited writes fail the run.",
+  "Whether commit and execute work is set by the host owner (code.access in ecp config host: read by default, write, or execute); a call the host does not allow returns ECP_CODE_ACCESS_DISABLED, and the result reports the access the script used. Await every ecp call; unawaited writes fail the run.",
   "Use it to summarise, filter or compare large runs, steps, errors and traces; results over 256 KiB are refused.",
 ].join(" ")

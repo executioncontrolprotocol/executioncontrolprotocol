@@ -8,6 +8,7 @@ in `protocol` (`packages/protocol/schemas/*.schema.json`).
 ```text
 $ECP_HOME/
 ├── host.json                       supervisor/host discovery (09), mode 0600
+├── host.config.json                host settings written by ecp config host (09)
 ├── logs/
 │   ├── supervisor.log              rotated at 5 MB, keep 3
 │   └── host.log                    rotated at 5 MB, keep 3

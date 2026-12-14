@@ -24,6 +24,17 @@ export { HttpApiEndpoint } from "./http/http-api-endpoint.js"
 export type { HttpApiEndpointOptions } from "./http/http-api-endpoint.js"
 export { generateHostToken } from "./token.js"
 export { readHostJson } from "./client/read-host-json.js"
+export {
+  checkHostConfigValue,
+  checkHostSetting,
+  codeSettings,
+  HOST_CONFIG_FILE,
+  HOST_SETTINGS,
+  readHostConfig,
+  resolveHostConfig,
+  writeHostConfig,
+} from "./host-config.js"
+export type { HostConfigFile, HostConfigValue } from "./host-config.js"
 export { checkHealth, hostHeaderFor } from "./client/check-health.js"
 export type { HostHealth } from "./client/check-health.js"
 export { HostClient } from "./client/host-client.js"

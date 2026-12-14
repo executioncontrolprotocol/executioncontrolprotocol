@@ -445,7 +445,7 @@ function accessDenied(host: CodeHost, verb: Verb): OperationResponse<never> | un
   if (ACCESS_RANK[needed] <= ACCESS_RANK[allowed] && reachable) return undefined
   return refuse("ECP_CODE_ACCESS_DISABLED", `ecp.${verb} needs code access "${needed}"; this host allows "${allowed}".`, {
     suggestions: [
-      `The person running the host can set ECP_CODE_ACCESS=${needed} to allow it. Agents cannot change it.`,
+      `The person running the host can allow it with ecp config host set code.access ${needed}, then restart the host. Agents cannot change it.`,
       ...(reachable ? [] : ["This surface cannot commit or execute at all; use a running host."]),
     ],
   })

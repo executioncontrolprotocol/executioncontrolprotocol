@@ -53,6 +53,41 @@ describe("cli e2e commands", () => {
     expect(stop.code).toBe(0)
   }, 90_000)
 
+  it("config host settings decide what code mode may do on the next host start", async () => {
+    assertCliBuilt()
+    const { home, env } = await createCliHome()
+    const list = await runEcp(["config", "host", "list", "--json"], { env })
+    expect(list.code).toBe(0)
+    expect(parseJsonStdout<{ data: { settings: Array<{ key: string; value?: unknown }> } }>(list.stdout).data.settings).toContainEqual(
+      expect.objectContaining({ key: "code.access" }),
+    )
+    expect((await runEcp(["config", "host", "set", "code.access", "root", "--json"], { env })).code).toBe(2)
+    expect((await runEcp(["config", "host", "set", "code.nope", "1", "--json"], { env })).code).toBe(2)
+    expect((await runEcp(["config", "host", "set", "code.access", "--json"], { env })).code).toBe(2)
+    expect((await runEcp(["config", "host", "unset", "code.access", "--json"], { env })).code).toBe(2)
+    expect((await runEcp(["config", "host", "set", "code.wallMs", "--env", "ECP_TEST_WALL", "--json"], { env })).code).toBe(0)
+    const set = await runEcp(["config", "host", "set", "code.access", "write", "--json"], { env })
+    expect(set.code).toBe(0)
+    expect(JSON.parse(readFileSync(path.join(home, "host.config.json"), "utf8")).settings).toEqual({
+      "code.access": "write",
+      "code.wallMs": { $env: "ECP_TEST_WALL" },
+    })
+
+    const start = await runEcp(["host", "start", "--json"], { env: { ...env, ECP_TEST_WALL: "60000" }, timeoutMs: 30_000 })
+    expect(start.code).toBe(0)
+    await waitForHost(home)
+    const script =
+      "const c = await ecp.commit({ type: 'execution', action: 'create', object: { schema: '@executioncontrolprotocol.execution', version: '2.0', steps: [{ id: 'echo', uses: '@executioncontrolprotocol/test.echo', input: { value: 'x' }, as: 'out' }] } }); const e = await ecp.execute({ execution: { id: 'none' } }); return [c.ok, e.ok || e.error.code]"
+    const code = await runEcp(["code", "--script", script, "--json", "--no-start-host"], { env })
+    expect(code.code).toBe(0)
+    expect(parseJsonStdout<{ data: { access: string; value: unknown } }>(code.stdout).data).toMatchObject({
+      access: "write",
+      value: [true, "ECP_CODE_ACCESS_DISABLED"],
+    })
+    expect((await runEcp(["config", "host", "unset", "code.access", "--json"], { env })).code).toBe(0)
+    expect((await runEcp(["host", "stop", "--force", "--json"], { env })).code).toBe(0)
+  }, 120_000)
+
   it("A1 retrieve finds test.echo via linked plugin-test", async () => {
     assertCliBuilt()
     const { env } = await createCliHome()

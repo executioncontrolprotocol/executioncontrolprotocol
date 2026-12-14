@@ -23,6 +23,25 @@ the supervisor on first spawn (omitted on older files still valid at version `1.
 atomically before the first host spawn, rewritten on each restart (new `hostPid`, same `port`,
 `controlPort`, `token`). Deleted on clean stop and idle stop.
 
+**`$ECP_HOME/host.config.json`**: host settings, separate from `host.json` (which is rewritten on each
+start, deleted on stop and holds the token). Written only by `ecp config host set` / `unset` (10),
+never by MCP or the HTTP API. The host reads it once at start; changes apply on `ecp host restart`.
+A value is a literal or `{ "$env": "NAME" }`, read from the host's environment at start (an unset
+variable leaves the default). An invalid file or value stops the host from starting.
+
+```json
+{ "schema": "@executioncontrolprotocol.host-config", "version": "1.0",
+  "settings": { "code.access": "execute", "code.wallMs": { "$env": "CODE_WALL_MS" } } }
+```
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `code.access` | `read`, `write` (also commit executions), `execute` (also run stored executions) | `read` |
+| `code.wallMs` | integer, at least 1000 | 120000 |
+| `code.maxCommits` | integer, at least 0 | 20 |
+| `code.maxExecutes` | integer, at least 0 | 10 |
+| `code.maxHostCalls` | integer, at least 1 | 50 |
+
 **`$ECP_HOME/supervisor.pid`** (mode 0600 on POSIX): mutex for one supervisor per home.
 Created with `wx`; body is the supervisor pid. If the file exists and that pid is alive, a
 second start exits 0 without rewriting `host.json`. Stale pid → replace and continue. Deleted
@@ -125,11 +144,11 @@ with `host.json` on clean and idle stop.
   `code` is tool-layer code mode (`realignment/code-mode.md`): a QuickJS script over pre-resolved
   `retrieve` reads, served by `POST /v1/code`. It is not an operation of the execution engine and no
   execution, transform or expression can reach it. Scripts always get `ecp.retrieve`,
-  `ecp.commit` (executions only) and `ecp.execute` (stored ids only); the host setting `ECP_CODE_ACCESS`
+  `ecp.commit` (executions only) and `ecp.execute` (stored ids only); the host setting `code.access`
   (`read` by default, `write`, `execute`) decides which work, and a disallowed call returns
   `ECP_CODE_ACCESS_DISABLED` inside the script. Every result reports the highest access used. One wall cap
-  applies to all scripts (120 s, `ECP_CODE_WALL_MS`); budgets override with `ECP_CODE_MAX_COMMITS`,
-  `ECP_CODE_MAX_EXECUTES` and `ECP_CODE_MAX_HOST_CALLS`. The MCP client approves each call. Code mode has
+  applies to all scripts (`code.wallMs`, 120 s); budgets override with `code.maxCommits`,
+  `code.maxExecutes` and `code.maxHostCalls` (all in `host.config.json`). The MCP client approves each call. Code mode has
   no path to secrets. The host runs at most 4 code scripts at once (`ECP_CODE_BUSY`). The relay and CLI
   never resend a code call after the connection drops, because it may already have committed or executed.
 - Tool `inputSchema` = the operation input schemas from `protocol` (06). Those schemas include
