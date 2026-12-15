@@ -46,11 +46,15 @@ writeFileSync(
   })}\n`,
 )
 
+writeFileSync(
+  path.join(home, "host.config.json"),
+  `${JSON.stringify({ schema: "@executioncontrolprotocol.host-config", version: "1.0", settings: { "host.autoStart": false } })}\n`,
+)
+
 const baseEnv = {
   ...process.env,
   ECP_HOME: home,
   ECP_DATA_DIR: dataDir,
-  ECP_NO_START_HOST: "1",
   NO_COLOR: "1",
   FORCE_COLOR: "0",
 }

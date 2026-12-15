@@ -31,6 +31,7 @@ import { openRotatingLog } from "./log-rotate.js"
 import { allocateLoopbackPort } from "./ports.js"
 import { generateHostToken } from "./token.js"
 import { decideIdleShutdown } from "./idle-shutdown.js"
+import { readHostConfig, resolveHostConfig } from "./host-config.js"
 import { resolveIdleConfigFromEnv, type ResolvedIdleConfig } from "./idle-config.js"
 import type { HostHealth } from "./client/check-health.js"
 import { VERSION } from "./version.js"
@@ -550,10 +551,11 @@ function acquireSupervisorPid(pidPath: string): boolean {
 
 function resolveSupervisorIdleConfig(options: SupervisorOptions): ResolvedIdleConfig {
   const env: NodeJS.ProcessEnv = { ...process.env }
-  if (options.idleMinutes !== undefined) env.ECP_HOST_IDLE_MINUTES = String(options.idleMinutes)
+  if (options.idleMinutes !== undefined) env.ECP_SUPERVISOR_IDLE_MINUTES = String(options.idleMinutes)
   if (options.idleMsOverride !== undefined) env.ECP_HOST_IDLE_MS = String(options.idleMsOverride)
   if (options.startedBy) env.ECP_HOST_STARTED_BY = options.startedBy
-  return resolveIdleConfigFromEnv(env)
+  const configured = resolveHostConfig(readHostConfig(options.home), process.env)["host.idleMinutes"]
+  return resolveIdleConfigFromEnv(env, configured as number | undefined)
 }
 
 function isProcessAlive(pid: number): boolean {

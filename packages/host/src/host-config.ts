@@ -14,7 +14,13 @@ export const HOST_CONFIG_FILE = "host.config.json"
  * A stored setting: a literal, or `{ "$env": "NAME" }` read from the host's environment at start.
  * @category Host
  */
-export type HostConfigValue = string | number | EnvRef
+export type HostConfigValue = string | number | boolean | EnvRef
+
+/**
+ * A setting after `$env` references are read.
+ * @category Host
+ */
+export type HostSettingValue = string | number | boolean
 
 /**
  * Contents of `host.config.json`. Keys are dotted setting names such as `code.access`.
@@ -29,13 +35,28 @@ export interface HostConfigFile {
   settings: Record<string, HostConfigValue>
 }
 
-type Setting = { description: string } & ({ kind: "enum"; values: readonly string[] } | { kind: "int"; min: number })
+type Setting = { description: string } & (
+  | { kind: "enum"; values: readonly string[] }
+  | { kind: "int"; min: number }
+  | { kind: "bool" }
+)
 
 /**
  * Every setting the host reads from `host.config.json`.
  * @category Host
  */
 export const HOST_SETTINGS: Readonly<Record<string, Setting>> = {
+  "host.autoStart": {
+    kind: "bool",
+    description: "Whether CLI commands start a background host when none is running (default true; false runs in-process).",
+  },
+  "host.idleMinutes": {
+    kind: "int",
+    min: 0,
+    description: "Stop the host after this many idle minutes (default 15; 0 = never). ecp host start --idle-minutes overrides it.",
+  },
+  "host.logLevel": { kind: "enum", values: ["debug", "info", "warn", "error"], description: "Host log level (default info)." },
+  "host.timing": { kind: "bool", description: "Print the per-phase timing breakdown to stderr (default false)." },
   "code.access": {
     kind: "enum",
     values: ["read", "write", "execute"],
@@ -63,7 +84,10 @@ function isEnvRef(value: unknown): value is EnvRef {
  * Check a literal (not an `$env` reference) for a setting. Returns a problem sentence, or the normalised value.
  * @category Host
  */
-export function checkHostSetting(key: string, raw: string | number): { ok: true; value: string | number } | { ok: false; message: string } {
+export function checkHostSetting(
+  key: string,
+  raw: string | number | boolean,
+): { ok: true; value: HostSettingValue } | { ok: false; message: string } {
   const setting = HOST_SETTINGS[key]
   if (!setting) {
     return { ok: false, message: `Unknown host setting ${key}. Known: ${Object.keys(HOST_SETTINGS).join(", ")}.` }
@@ -74,6 +98,12 @@ export function checkHostSetting(key: string, raw: string | number): { ok: true;
       ? { ok: true, value: text }
       : { ok: false, message: `${key} must be one of ${setting.values.join(", ")}.` }
   }
+  if (setting.kind === "bool") {
+    if (raw === true || raw === "true" || raw === "1") return { ok: true, value: true }
+    if (raw === false || raw === "false" || raw === "0") return { ok: true, value: false }
+    return { ok: false, message: `${key} must be true or false.` }
+  }
+  if (typeof raw === "boolean") return { ok: false, message: `${key} must be an integer of at least ${setting.min}.` }
   const number = typeof raw === "number" ? raw : raw.trim() === "" ? Number.NaN : Number(raw)
   return Number.isInteger(number) && number >= setting.min
     ? { ok: true, value: number }
@@ -87,7 +117,9 @@ export function checkHostSetting(key: string, raw: string | number): { ok: true;
 export function checkHostConfigValue(key: string, value: unknown): string | undefined {
   if (!HOST_SETTINGS[key]) return `Unknown host setting ${key}. Known: ${Object.keys(HOST_SETTINGS).join(", ")}.`
   if (isEnvRef(value)) return ENV_NAME.test(value.$env) ? undefined : `${key}: $env must name an environment variable.`
-  if (typeof value !== "string" && typeof value !== "number") return `${key} must be a string, a number or { "$env": NAME }.`
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+    return `${key} must be a string, a number, a boolean or { "$env": NAME }.`
+  }
   const checked = checkHostSetting(key, value)
   return checked.ok ? undefined : checked.message
 }
@@ -135,10 +167,10 @@ export function writeHostConfig(home: string, config: HostConfigFile): void {
  * setting at its default; one set to an invalid value throws.
  * @category Host
  */
-export function resolveHostConfig(config: HostConfigFile, env: NodeJS.ProcessEnv): Record<string, string | number> {
-  const resolved: Record<string, string | number> = {}
+export function resolveHostConfig(config: HostConfigFile, env: NodeJS.ProcessEnv): Record<string, HostSettingValue> {
+  const resolved: Record<string, HostSettingValue> = {}
   for (const [key, value] of Object.entries(config.settings)) {
-    let literal: string | number
+    let literal: HostSettingValue
     if (isEnvRef(value)) {
       const fromEnv = env[value.$env]
       if (fromEnv === undefined || fromEnv === "") continue
@@ -155,7 +187,7 @@ export function resolveHostConfig(config: HostConfigFile, env: NodeJS.ProcessEnv
  * Code-mode access and budgets from resolved host settings. Agents cannot change them.
  * @category Host
  */
-export function codeSettings(resolved: Record<string, string | number>): {
+export function codeSettings(resolved: Record<string, HostSettingValue>): {
   codeAccess?: CodeAccess
   codeLimits?: Partial<CodeLimits>
 } {

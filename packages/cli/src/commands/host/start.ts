@@ -25,7 +25,7 @@ export default class HostStart extends Command {
       default: false,
     }),
     "idle-minutes": Flags.integer({
-      description: "Stop the host after this many idle minutes (0 = never). Defaults to 15 or ECP_HOST_IDLE_MINUTES.",
+      description: "Stop the host after this many idle minutes (0 = never). Defaults to host.idleMinutes (ecp config host), else 15.",
       min: 0,
     }),
     "started-by": Flags.string({
@@ -45,7 +45,7 @@ export default class HostStart extends Command {
     const { flags } = await this.parse(HostStart)
     const home = ecpHome()
 
-    const idleMinutes = flags["idle-minutes"] ?? resolveIdleMinutesFromCliEnv()
+    const idleMinutes = flags["idle-minutes"]
     const startedBy = flags["started-by"] === "auto" ? "auto" : "explicit"
 
     if (flags.foreground) {
@@ -95,7 +95,8 @@ export default class HostStart extends Command {
       {
         json: flags.json,
         human: () => {
-          const idleLabel = idleMinutes === 0 ? "never" : `${idleMinutes}m`
+          const idle = file.idleMinutes ?? 15
+          const idleLabel = idle === 0 ? "never" : `${idle}m`
           this.log(`started ${payload.url} (idle ${idleLabel})`)
           this.log(`hostPid=${payload.hostPid} supervisorPid=${payload.supervisorPid}`)
           this.log(`logs ${payload.logs.host}`)
@@ -104,13 +105,4 @@ export default class HostStart extends Command {
       },
     )
   }
-}
-
-function resolveIdleMinutesFromCliEnv(): number {
-  const raw = process.env.ECP_HOST_IDLE_MINUTES
-  if (raw !== undefined && raw !== "") {
-    const parsed = Number.parseInt(raw, 10)
-    if (Number.isFinite(parsed) && parsed >= 0) return parsed
-  }
-  return 15
 }

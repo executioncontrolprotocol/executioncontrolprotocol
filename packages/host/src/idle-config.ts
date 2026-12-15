@@ -16,10 +16,16 @@ export interface ResolvedIdleConfig {
 }
 
 /**
- * Parse supervisor idle and started-by settings from the environment.
+ * Resolve supervisor idle and started-by settings. Idle minutes: `ECP_SUPERVISOR_IDLE_MINUTES` (handed over by
+ * `ecp host start --idle-minutes`), then `host.idleMinutes` from host.config.json, then 15.
+ * @param env Supervisor environment (internal handoff variables only).
+ * @param configuredMinutes `host.idleMinutes` when set.
  * @category Host
  */
-export function resolveIdleConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ResolvedIdleConfig {
+export function resolveIdleConfigFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  configuredMinutes?: number,
+): ResolvedIdleConfig {
   const startedBy: HostStartedBy = env.ECP_HOST_STARTED_BY === "auto" ? "auto" : "explicit"
   const idleMsEnv = env.ECP_HOST_IDLE_MS
   if (idleMsEnv !== undefined && idleMsEnv !== "") {
@@ -31,11 +37,11 @@ export function resolveIdleConfigFromEnv(env: NodeJS.ProcessEnv = process.env): 
       startedBy,
     }
   }
-  const rawMinutes = env.ECP_HOST_IDLE_MINUTES
+  const rawMinutes = env.ECP_SUPERVISOR_IDLE_MINUTES
   const idleMinutes =
     rawMinutes !== undefined && rawMinutes !== ""
       ? Number.parseInt(rawMinutes, 10)
-      : DEFAULT_IDLE_MINUTES
+      : (configuredMinutes ?? DEFAULT_IDLE_MINUTES)
   const minutes = Number.isFinite(idleMinutes) ? Math.max(0, idleMinutes) : DEFAULT_IDLE_MINUTES
   return {
     idleMinutes: minutes,

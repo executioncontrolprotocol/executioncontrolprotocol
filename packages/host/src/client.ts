@@ -12,6 +12,7 @@ export {
   HOST_CONFIG_FILE,
   HOST_SETTINGS,
   readHostConfig,
+  resolveHostConfig,
   writeHostConfig,
 } from "./host-config.js"
-export type { HostConfigFile, HostConfigValue } from "./host-config.js"
+export type { HostConfigFile, HostConfigValue, HostSettingValue } from "./host-config.js"

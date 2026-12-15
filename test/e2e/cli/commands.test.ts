@@ -69,6 +69,7 @@ describe("cli e2e commands", () => {
     const set = await runEcp(["config", "host", "set", "code.access", "write", "--json"], { env })
     expect(set.code).toBe(0)
     expect(JSON.parse(readFileSync(path.join(home, "host.config.json"), "utf8")).settings).toEqual({
+      "host.autoStart": false,
       "code.access": "write",
       "code.wallMs": { $env: "ECP_TEST_WALL" },
     })

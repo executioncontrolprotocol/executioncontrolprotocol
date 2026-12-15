@@ -46,7 +46,7 @@ export default class ConfigHostSet extends Command {
         { json: flags.json, human: () => this.error(message, { exit: 2 }), exitCode: 2 },
       )
     if ((args.value === undefined) === (flags.env === undefined)) refuse("Pass exactly one of a value or --env NAME.")
-    let stored: string | number | { $env: string }
+    let stored: string | number | boolean | { $env: string }
     if (flags.env !== undefined) {
       if (!ENV_NAME.test(flags.env)) refuse(`--env must be an environment variable name, not ${flags.env}.`)
       if (!(args.key in HOST_SETTINGS)) refuse(`Unknown host setting ${args.key}. Known: ${Object.keys(HOST_SETTINGS).join(", ")}.`)

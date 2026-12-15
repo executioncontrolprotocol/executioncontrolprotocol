@@ -37,7 +37,7 @@ describe("host auto-start and idle shutdown", () => {
     expect(file2.supervisorPid).toBe(file.supervisorPid)
   }, 120_000)
 
-  it("opts out with --no-start-host and ECP_NO_START_HOST", async () => {
+  it("opts out with --no-start-host and host.autoStart false", async () => {
     assertCliBuilt()
     const { home, env } = await createCliHome({ autoStartHost: true })
     const flag = await runEcp(

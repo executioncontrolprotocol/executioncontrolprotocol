@@ -46,6 +46,13 @@ describe("host.config.json", () => {
     expect(checkHostSetting("code.maxCommits", " ")).toMatchObject({ ok: false })
     expect(checkHostSetting("nope", "1")).toMatchObject({ ok: false, message: expect.stringMatching(/Unknown/) })
     expect(checkHostConfigValue("code.maxExecutes", 0)).toBeUndefined()
+    expect(checkHostSetting("host.autoStart", "false")).toEqual({ ok: true, value: false })
+    expect(checkHostSetting("host.timing", true)).toEqual({ ok: true, value: true })
+    expect(checkHostSetting("host.timing", "1")).toEqual({ ok: true, value: true })
+    expect(checkHostSetting("host.timing", "yes")).toMatchObject({ ok: false })
+    expect(checkHostSetting("host.idleMinutes", true)).toMatchObject({ ok: false })
+    expect(checkHostSetting("host.logLevel", "debug")).toEqual({ ok: true, value: "debug" })
+    expect(checkHostConfigValue("host.autoStart", false)).toBeUndefined()
   })
 
   it("resolves $env references at start, leaving unset ones at their default", () => {

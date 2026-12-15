@@ -13,7 +13,7 @@ lists via host `retrieve --type plugin`.
 
 | Command | Flags / args | Behaviour |
 | --- | --- | --- |
-| `ecp host start` | `--foreground`, `--idle-minutes <n>`, `--started-by auto\|explicit` | Start the supervisor (detached) or, with `--foreground`, run supervisor + host attached (for debugging and tests). Prints URL, pid, idle policy (`0` = never), log paths. Already running → prints status, exit 0. Default idle **15 min** (`ECP_HOST_IDLE_MINUTES`); `0` never. Discovery and the relay pass `--started-by auto` |
+| `ecp host start` | `--foreground`, `--idle-minutes <n>`, `--started-by auto\|explicit` | Start the supervisor (detached) or, with `--foreground`, run supervisor + host attached (for debugging and tests). Prints URL, pid, idle policy (`0` = never), log paths. Already running → prints status, exit 0. Default idle **15 min** (`host.idleMinutes` in `ecp config host`); `0` never. Discovery and the relay pass `--started-by auto` |
 | `ecp host stop` | `--force` | Control `POST /stop`; waits for exit; removes `host.json` and `supervisor.pid` |
 | `ecp host status` | `--json` | Supervisor `/status` + host `/v1/health`; adds `startedBy`, `idleMinutes` (`0` → never), `lastActivityAt`, `idleShutdownAt` (or null), `idleBlockedBy` (`run` \| `stream` when held). Exit 4 if not running (does not auto-start) |
 | `ecp host restart` | `--force` | Control `POST /restart` (drain, respawn host, re-read plugins and config). **`ecp host reload` is an oclif alias of `restart`, not a separate command** |
@@ -44,7 +44,7 @@ No other commands in the MVP. `ecp plugins discover`, `ecp migrate` and others a
 ## Host discovery for `retrieve` / `execute` / `commit` / `plugins` (list)
 
 1. `host.json` exists and `GET /v1/health` is `ok` within 500 ms → call the HTTP API.
-2. Else, unless `--no-start-host` or `ECP_NO_START_HOST=1`/`true` → start a detached
+2. Else, unless `--no-start-host` or host setting `host.autoStart` is `false` → start a detached
    supervisor (same path as `ecp host start --started-by auto`), wait up to 15 s for (1).
    On success, print to stderr once (only when this command spawned the supervisor):
    `host: started http://127.0.0.1:<port> (idle 15m)` (or the configured idle; `0` →
@@ -52,7 +52,7 @@ No other commands in the MVP. `ecp plugins discover`, `ecp migrate` and others a
    with host and supervisor log paths (no in-process fallback).
 3. Else → in-process: `createLocalHost({ mode: "in-process" })` (same services, no HTTP
    endpoint), run the operation, stop the host, exit. Print to stderr once a tip naming why
-   (`ECP_NO_START_HOST` is set, or `--no-start-host`) and how to get the warm host. Commands that
+   (`host.autoStart` is `false`, or `--no-start-host`) and how to get the warm host. Commands that
    never auto-start (`retrieve --type schema`, `ecp config secrets *`) print no tip.
 
 If the warm host refuses the request because it began draining (for example an idle shutdown
@@ -65,11 +65,11 @@ Health `draining` → wait and retry like the relay (09), up to 30 s.
 **Never auto-start:** `ecp host status|stop|restart|logs|reload` (status when down stays exit
 4); `ecp config secrets *`; `ecp plugins install|uninstall|link|update|reset|inspect`;
 `ecp retrieve --type schema` (in-process or warm host, never spawns a supervisor). `ecp host start`, `ecp mcp
-start`, and `ecp app` ignore `ECP_NO_START_HOST`.
+start`, and `ecp app` ignore `host.autoStart`.
 
 **Opt-out:** per-command `--no-start-host` on retrieve, execute, commit, and plugins list;
-global `ECP_NO_START_HOST`. A healthy host is still reused. Bench B1–B3 in-process rows set
-the env var so timings stay comparable (spec 12).
+global host setting `host.autoStart: false`. A healthy host is still reused. Bench B1–B3 in-process rows
+set it in their temp home so timings stay comparable (spec 12).
 
 ## Input and paths
 

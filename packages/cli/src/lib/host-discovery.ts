@@ -12,6 +12,7 @@ import type { LocalHost } from "@executioncontrolprotocol/host"
 import type { HostStartedBy } from "@executioncontrolprotocol/protocol"
 import type { CommitData, CommitInput, ExecuteData, ExecuteInput, OperationResponse, RetrieveData, RetrieveInput } from "@executioncontrolprotocol/protocol"
 import { ecpHome } from "./home.js"
+import { hostSettings } from "./host-settings.js"
 
 const HEALTH_BUDGET_MS = 500
 const DRAIN_WAIT_MS = 30_000
@@ -122,14 +123,14 @@ async function discoverOnce(options: DiscoverOpsOptions): Promise<OpsHandle> {
   const warm = await tryWarm(home)
   if (warm) return warm
 
-  const envOptOut = noStartHostEnv()
-  if (envOptOut || options.autoStart === false) {
+  const configOptOut = hostSettings(home)["host.autoStart"] === false
+  if (configOptOut || options.autoStart === false) {
     // Say why this ran in-process, so the user knows what to change.
     const tip =
       options.tip === false
         ? undefined
-        : envOptOut
-          ? "tip: ran in-process because ECP_NO_START_HOST is set; unset it for a warm background host and faster commands\n"
+        : configOptOut
+          ? "tip: ran in-process because host.autoStart is false; ecp config host unset host.autoStart for a warm background host and faster commands\n"
           : "tip: ran in-process (--no-start-host); drop the flag for a warm background host and faster commands\n"
     return inProcessHost(home, options.extraPlugins, tip)
   }
@@ -152,7 +153,7 @@ async function discoverOnce(options: DiscoverOpsOptions): Promise<OpsHandle> {
 }
 
 /**
- * Ensure a warm host is running (for `ecp app` / MCP relay). Ignores `ECP_NO_START_HOST`.
+ * Ensure a warm host is running (for `ecp app` / MCP relay). Ignores `host.autoStart`.
  * @category CLI
  */
 export async function ensureWarmHost(home = ecpHome()): Promise<{
@@ -268,28 +269,26 @@ export async function startSupervisorDetached(
   const existing = await waitForExistingSupervisor(home, START_WAIT_MS)
   if (existing === "ok") {
     const file = readHostJson(home)
-    return { spawned: false, idleMinutes: file?.idleMinutes ?? resolveIdleMinutesFromEnv() }
+    return { spawned: false, idleMinutes: file?.idleMinutes ?? DEFAULT_IDLE_MINUTES }
   }
   if (existing === "alive-unhealthy") {
     throw hostUnavailable(home, "existing host did not become healthy.")
   }
 
-  const idleMinutes = options.idleMinutes ?? resolveIdleMinutesFromEnv()
   const supervisorEntry = resolveSupervisorEntry()
+  const env: NodeJS.ProcessEnv = { ...process.env, ECP_HOME: home, ECP_HOST_STARTED_BY: options.startedBy ?? "explicit" }
+  // Only an explicit --idle-minutes is handed over; otherwise the supervisor reads host.idleMinutes.
+  delete env.ECP_SUPERVISOR_IDLE_MINUTES
+  if (options.idleMinutes !== undefined) env.ECP_SUPERVISOR_IDLE_MINUTES = String(options.idleMinutes)
   const child = spawn(process.execPath, [supervisorEntry], {
-    env: {
-      ...process.env,
-      ECP_HOME: home,
-      ECP_HOST_STARTED_BY: options.startedBy ?? "explicit",
-      ECP_HOST_IDLE_MINUTES: String(idleMinutes),
-    },
+    env,
     detached: true,
     stdio: "ignore",
     windowsHide: true,
   })
   child.unref()
   const ready = await waitForHostOk(home, START_WAIT_MS)
-  if (ready) return { spawned: true, idleMinutes }
+  if (ready) return { spawned: true, idleMinutes: readHostJson(home)?.idleMinutes ?? DEFAULT_IDLE_MINUTES }
   throw hostUnavailable(home, "supervisor did not become healthy.")
 }
 
@@ -357,21 +356,6 @@ function resolveSupervisorEntry(): string {
     const here = path.dirname(fileURLToPath(import.meta.url))
     return path.resolve(here, "../../../host/dist/supervisor.js")
   }
-}
-
-function resolveIdleMinutesFromEnv(): number {
-  const raw = process.env.ECP_HOST_IDLE_MINUTES
-  if (raw !== undefined && raw !== "") {
-    const parsed = Number.parseInt(raw, 10)
-    if (Number.isFinite(parsed) && parsed >= 0) return parsed
-  }
-  return DEFAULT_IDLE_MINUTES
-}
-
-function noStartHostEnv(): boolean {
-  const value = process.env.ECP_NO_START_HOST
-  if (!value) return false
-  return value === "1" || value.toLowerCase() === "true"
 }
 
 function hostUnavailable(home: string, detail: string): Error {

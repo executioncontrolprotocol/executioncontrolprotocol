@@ -36,6 +36,10 @@ variable leaves the default). An invalid file or value stops the host from start
 
 | Key | Values | Default |
 | --- | --- | --- |
+| `host.autoStart` | `true`, `false` (CLI commands run in-process instead of starting a host) | `true` |
+| `host.idleMinutes` | integer, at least 0 (`0` = never) | 15 |
+| `host.logLevel` | `debug`, `info`, `warn`, `error` | `info` |
+| `host.timing` | `true`, `false` (per-phase timing on stderr, 04) | `false` |
 | `code.access` | `read`, `write` (also commit executions), `execute` (also run stored executions) | `read` |
 | `code.wallMs` | integer, at least 1000 | 120000 |
 | `code.maxCommits` | integer, at least 0 | 20 |
@@ -65,9 +69,9 @@ with `host.json` on clean and idle stop.
   therefore stops it within about 2 seconds.
 - On `process.exit`, synchronously `kill()` the host child if it has not exited (orderly `/stop` and
   POSIX signals; not `SIGKILL` / Windows `TerminateProcess` on the supervisor).
-- **Idle shutdown (default 15 min):** env `ECP_HOST_IDLE_MINUTES` (integer, default 15; `0`
-  never). `ecp host start --idle-minutes <n>` overrides for that supervisor. Tests may set
-  `ECP_HOST_IDLE_MS` instead. After `idleMinutes` with no activity and no active runs (and no
+- **Idle shutdown (default 15 min):** host setting `host.idleMinutes` (integer, default 15; `0`
+  never). `ecp host start --idle-minutes <n>` overrides for that supervisor (handed over internally as
+  `ECP_SUPERVISOR_IDLE_MINUTES`). Tests may set `ECP_HOST_IDLE_MS` instead. After `idleMinutes` with no activity and no active runs (and no
   open `GET /v1/watch` streams), the supervisor stops like `POST /stop`: `stopping` first, drain,
   shutdown host, delete `host.json` and `supervisor.pid`, exit. Idle checks are skipped while
   `hostStatus` is `starting`, `draining`, or `failed`. **Activity** (updates host

@@ -34,7 +34,7 @@ export {
   resolveHostConfig,
   writeHostConfig,
 } from "./host-config.js"
-export type { HostConfigFile, HostConfigValue } from "./host-config.js"
+export type { HostConfigFile, HostConfigValue, HostSettingValue } from "./host-config.js"
 export { checkHealth, hostHeaderFor } from "./client/check-health.js"
 export type { HostHealth } from "./client/check-health.js"
 export { HostClient } from "./client/host-client.js"

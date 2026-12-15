@@ -832,7 +832,7 @@
           "type": "boolean"
         },
         "idle-minutes": {
-          "description": "Stop the host after this many idle minutes (0 = never). Defaults to 15 or ECP_HOST_IDLE_MINUTES.",
+          "description": "Stop the host after this many idle minutes (0 = never). Defaults to host.idleMinutes (ecp config host), else 15.",
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "idle-minutes",

@@ -21,7 +21,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
 | Examples | 16 |
-| Other | 51 |
+| Other | 52 |
 
 ## All files
 
@@ -157,6 +157,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/graph-connectivity.md` | Other | current |
 | `.changeset/graph-model.md` | Other | current |
 | `.changeset/host-auto-start.md` | Other | current |
+| `.changeset/host-settings-config.md` | Other | current |
 | `.changeset/jsonata-transform-plugin.md` | Other | current |
 | `.changeset/loop-modes.md` | Other | current |
 | `.changeset/mvp-realignment-majors.md` | Other | current |
