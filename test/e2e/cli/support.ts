@@ -21,7 +21,7 @@ export const fixturesRoot = path.join(repoRoot, "fixtures")
  */
 export async function createCliHome(options?: {
   linkPluginTest?: boolean
-  /** Opt-in: allow auto-start (default e2e homes opt out via `ECP_NO_START_HOST`). */
+  /** Opt-in: allow auto-start (default e2e homes set `host.autoStart: false` in host.config.json). */
   autoStartHost?: boolean
   /** Opt-in: set `ECP_DATA_DIR` on the env (default false; CLI derives from `ECP_HOME`). */
   setDataDir?: boolean | string
@@ -43,10 +43,11 @@ export async function createCliHome(options?: {
     NO_COLOR: "1",
     FORCE_COLOR: "0",
   }
-  if (options?.autoStartHost) {
-    delete env.ECP_NO_START_HOST
-  } else if (env.ECP_NO_START_HOST === undefined) {
-    env.ECP_NO_START_HOST = "1"
+  if (!options?.autoStartHost) {
+    writeFileSync(
+      path.join(home, "host.config.json"),
+      `${JSON.stringify({ schema: "@executioncontrolprotocol.host-config", version: "1.0", settings: { "host.autoStart": false } })}\n`,
+    )
   }
   // Avoid inheriting a developer-machine override that would mask F1.
   delete env.ECP_DATA_DIR

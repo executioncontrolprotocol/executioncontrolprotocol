@@ -4,6 +4,7 @@
     { "path": "packages/protocol" },
     { "path": "packages/engine" },
     { "path": "packages/quickjs" },
+    { "path": "packages/code-sandbox" },
     { "path": "packages/formatters" },
     { "path": "packages/local" },
     { "path": "packages/plugin-sdk" },

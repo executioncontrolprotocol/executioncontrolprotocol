@@ -5,6 +5,7 @@ import { setInterval as setIntervalNode, clearInterval as clearIntervalNode } fr
 import { pathToFileURL } from "node:url"
 import { Endpoint } from "@executioncontrolprotocol/protocol"
 import { createLocalHost } from "./create-local-host.js"
+import { codeSettings, readHostConfig, resolveHostConfig } from "./host-config.js"
 import { HttpApiEndpoint } from "./http/http-api-endpoint.js"
 
 const EXIT_CLEAN = 0
@@ -25,15 +26,17 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
     process.exit(EXIT_CRASH)
   }
   try {
+    const settings = resolveHostConfig(readHostConfig(home), env)
     const host = await createLocalHost({
       home,
       mode: "server",
       port: Number.isFinite(port) ? port : 0,
       token,
       exitOnShutdown: true,
-      logLevel: (env.ECP_LOG_LEVEL as "debug" | "info" | "warn" | "error" | undefined) ?? "info",
+      ...codeSettings(settings),
+      logLevel: (settings["host.logLevel"] as "debug" | "info" | "warn" | "error" | undefined) ?? "info",
     })
-    if (env.ECP_TIMING === "1") {
+    if (settings["host.timing"] === true) {
       console.error(
         JSON.stringify({
           timing: host.timing,

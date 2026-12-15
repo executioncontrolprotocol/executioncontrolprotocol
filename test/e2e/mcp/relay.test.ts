@@ -22,12 +22,12 @@ describe("mcp relay e2e", () => {
     while (cleanups.length > 0) await cleanups.pop()?.()
   })
 
-  it("tools/list returns exactly three protocol tools", async () => {
+  it("tools/list returns exactly the four protocol tools", async () => {
     const { env } = await createCliHome()
     const session = await openMcpSession({ env })
     cleanups.push(session.close)
     const listed = await session.client.listTools()
-    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(["commit", "execute", "retrieve"])
+    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(["code", "commit", "execute", "retrieve"])
     for (const tool of listed.tools) {
       expect(tool.inputSchema).toMatchObject({ type: "object" })
       expect(tool.description?.length).toBeGreaterThan(40)
@@ -342,7 +342,7 @@ async function runStdoutPurityCheck(env: NodeJS.ProcessEnv): Promise<{
     try {
       const msg = JSON.parse(line) as { jsonrpc?: string; result?: { tools?: unknown[] }; id?: number }
       if (msg.jsonrpc !== "2.0") nonJsonLines.push(line)
-      if (msg.id === 2 && Array.isArray(msg.result?.tools) && msg.result!.tools!.length === 3) {
+      if (msg.id === 2 && Array.isArray(msg.result?.tools) && msg.result!.tools!.length === 4) {
         sawToolsList = true
       }
     } catch {

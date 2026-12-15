@@ -7,6 +7,7 @@ export default defineConfig({
       include: [
         "packages/engine/src/**/*.ts",
         "packages/quickjs/src/**/*.ts",
+        "packages/code-sandbox/src/**/*.ts",
         "packages/plugin-sdk/src/**/*.ts",
         "packages/local/src/**/*.ts",
         "packages/formatters/src/**/*.ts",

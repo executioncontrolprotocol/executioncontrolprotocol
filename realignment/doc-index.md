@@ -16,12 +16,12 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | --- | --- |
 | Top-level docs | 9 |
 | Agent rules | 13 |
-| Plan / phases / spec | 37 |
-| Package READMEs | 10 |
+| Plan / phases / spec | 38 |
+| Package READMEs | 11 |
 | Plugin READMEs | 6 |
 | Contributor skill | 4 |
 | Examples | 16 |
-| Other | 46 |
+| Other | 52 |
 
 ## All files
 
@@ -51,6 +51,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.cursor/rules/typescript.mdc` | Agent rules | current |
 | `realignment/README.md` | Plan / phases / spec | current |
 | `realignment/app-canvas-editing.md` | Plan / phases / spec | current |
+| `realignment/code-mode.md` | Plan / phases / spec | current |
 | `realignment/doc-index.md` | Plan / phases / spec | current |
 | `realignment/evidence/a10-localize-banner.md` | Plan / phases / spec | current |
 | `realignment/file-access.md` | Plan / phases / spec | current |
@@ -88,6 +89,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `realignment/transforms-and-typed-io.md` | Plan / phases / spec | current |
 | `packages/app/README.md` | Package READMEs | current |
 | `packages/cli/README.md` | Package READMEs | current |
+| `packages/code-sandbox/README.md` | Package READMEs | current |
 | `packages/engine/README.md` | Package READMEs | current |
 | `packages/formatters/README.md` | Package READMEs | current |
 | `packages/host/README.md` | Package READMEs | current |
@@ -141,6 +143,11 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/app-route-pill-levels.md` | Other | current |
 | `.changeset/azure-blob-delete.md` | Other | current |
 | `.changeset/capture-pr4.md` | Other | current |
+| `.changeset/code-mode-feedback.md` | Other | current |
+| `.changeset/code-mode-hardening.md` | Other | current |
+| `.changeset/code-mode-phase-2.md` | Other | current |
+| `.changeset/code-mode-phase-3.md` | Other | current |
+| `.changeset/code-mode-tiers.md` | Other | current |
 | `.changeset/commit-publishes-working-copies.md` | Other | current |
 | `.changeset/core-parse-csv.md` | Other | current |
 | `.changeset/core-transform-step-contracts.md` | Other | current |
@@ -150,6 +157,7 @@ Every markdown file and agent rule in the MVP tree. Regenerate with
 | `.changeset/graph-connectivity.md` | Other | current |
 | `.changeset/graph-model.md` | Other | current |
 | `.changeset/host-auto-start.md` | Other | current |
+| `.changeset/host-settings-config.md` | Other | current |
 | `.changeset/jsonata-transform-plugin.md` | Other | current |
 | `.changeset/loop-modes.md` | Other | current |
 | `.changeset/mvp-realignment-majors.md` | Other | current |

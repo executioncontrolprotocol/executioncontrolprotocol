@@ -10,6 +10,7 @@
   ],
   "references": [
     { "path": "../protocol" },
+    { "path": "../code-sandbox" },
     { "path": "../engine" },
     { "path": "../formatters" },
     { "path": "../local" },

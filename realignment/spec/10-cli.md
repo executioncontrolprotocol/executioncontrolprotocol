@@ -13,7 +13,7 @@ lists via host `retrieve --type plugin`.
 
 | Command | Flags / args | Behaviour |
 | --- | --- | --- |
-| `ecp host start` | `--foreground`, `--idle-minutes <n>`, `--started-by auto\|explicit` | Start the supervisor (detached) or, with `--foreground`, run supervisor + host attached (for debugging and tests). Prints URL, pid, idle policy (`0` = never), log paths. Already running → prints status, exit 0. Default idle **15 min** (`ECP_HOST_IDLE_MINUTES`); `0` never. Discovery and the relay pass `--started-by auto` |
+| `ecp host start` | `--foreground`, `--idle-minutes <n>`, `--started-by auto\|explicit` | Start the supervisor (detached) or, with `--foreground`, run supervisor + host attached (for debugging and tests). Prints URL, pid, idle policy (`0` = never), log paths. Already running → prints status, exit 0. Default idle **15 min** (`host.idleMinutes` in `ecp config host`); `0` never. Discovery and the relay pass `--started-by auto` |
 | `ecp host stop` | `--force` | Control `POST /stop`; waits for exit; removes `host.json` and `supervisor.pid` |
 | `ecp host status` | `--json` | Supervisor `/status` + host `/v1/health`; adds `startedBy`, `idleMinutes` (`0` → never), `lastActivityAt`, `idleShutdownAt` (or null), `idleBlockedBy` (`run` \| `stream` when held). Exit 4 if not running (does not auto-start) |
 | `ecp host restart` | `--force` | Control `POST /restart` (drain, respawn host, re-read plugins and config). **`ecp host reload` is an oclif alias of `restart`, not a separate command** |
@@ -23,6 +23,7 @@ lists via host `retrieve --type plugin`.
 | `ecp retrieve` | `--type`, `--id`, `--query`, `--limit`, `--include a,b`, `--filter key=value` (repeatable), `--format <id>`, `--out <file>`, `--no-start-host`, `--json` | Operation 06 |
 | `ecp execute` | `[path \| id]`, `--input <json \| @file \| ->`, `--validate`, `--no-wait`, `--resume <runId>`, `--cancel <runId>`, `--out <file>`, `--no-start-host`, `--json` | Operation 06. Positional: ends in `.ecp.json` or contains a path separator → `path`, else `id` |
 | `ecp commit` | `--type`, `--action`, `--id`, `--path`, `--object <@file \| ->`, `--patch <@file \| ->`, `--if-version <integer>`, `--draft`, `--no-start-host`, `--json` | Operation 06. `--path` is a working copy to save (read, never written); execution create takes no `--id` and prints the id storage assigns |
+| `ecp code` | `--script <js>`, `--file <path>` (`-` reads stdin), `--reads <json>` (or `@file`), `--out <file>`, `--no-start-host`, `--json` | Code mode (`realignment/code-mode.md`): runs the script in the QuickJS sandbox over retrieve results and prints only the returned value; host call count goes to stderr. Same `POST /v1/code` as the MCP `code` tool. Exactly one of `--script` and `--file`. The script may call `ecp.commit` (executions only) and `ecp.execute` (stored ids only) when the host's `code.access` setting allows it; stderr reports the access used. In-process mode allows reads only |
 | `ecp plugins` | `--json`, `--no-start-host` | Host plugin list: columns `package`, `version`, `source`, `manifest` (`ok` or first-issue summary). `--json` → `{ ok, data: { type: "plugin", items, total } }` |
 | `ecp plugins install` (alias `plugins add`) | `<package>`, `--force`, `--verbose`, `--json` | Install from npm, friendly name (`test` → `@executioncontrolprotocol/test`), or tarball path (converted to `file:` URL). Already installed without `--force` → exit 0 `alreadyInstalled`. Manifest invalid → exit 2 `ECP_MANIFEST_INVALID` (package stays). Missing `"oclif": {}` → exit 2 with regenerate hint |
 | `ecp plugins link` | `[path]` (default `.`), `--install` / `--no-install`, `--verbose`, `--json` | Link a local package; manifest check; touches marker before envelope |
@@ -33,6 +34,9 @@ lists via host `retrieve --type plugin`.
 | `ecp config secrets set` | `<key>`, `--value <v>` or stdin or interactive hidden prompt | Writes to the local `SecretsProvider`; never echoes the value |
 | `ecp config secrets unset` | `<key>` | Delete; exit 2 if missing |
 | `ecp config secrets list` | `--json` | Keys only, with source (`keychain` / `env`) |
+| `ecp config host list` | `--json` | Every host setting (09) with its stored value, or default when unset |
+| `ecp config host set` | `<key>`, `<value>` or `--env <NAME>`, `--json` | Validates and writes `$ECP_HOME/host.config.json`; `--env` stores `{ "$env": NAME }`. Unknown key or bad value exits 2. Applies on `ecp host restart` |
+| `ecp config host unset` | `<key>`, `--json` | Remove a setting so the default applies; exit 2 when not set |
 | `ecp retrieve --type schema` | `--id <plugin>`, `--include document`, `--out <file>`, `--json` | One editor schema item: default prints the **root** `execution.schema.json` path; `--include document` inlines JSON up to 256 KiB; `--id` selects a plugin editor file; `--out` writes large documents. Never auto-starts a host (reuses a healthy host or runs in-process) |
 
 No other commands in the MVP. `ecp plugins discover`, `ecp migrate` and others are post-MVP.
@@ -40,7 +44,7 @@ No other commands in the MVP. `ecp plugins discover`, `ecp migrate` and others a
 ## Host discovery for `retrieve` / `execute` / `commit` / `plugins` (list)
 
 1. `host.json` exists and `GET /v1/health` is `ok` within 500 ms → call the HTTP API.
-2. Else, unless `--no-start-host` or `ECP_NO_START_HOST=1`/`true` → start a detached
+2. Else, unless `--no-start-host` or host setting `host.autoStart` is `false` → start a detached
    supervisor (same path as `ecp host start --started-by auto`), wait up to 15 s for (1).
    On success, print to stderr once (only when this command spawned the supervisor):
    `host: started http://127.0.0.1:<port> (idle 15m)` (or the configured idle; `0` →
@@ -48,7 +52,7 @@ No other commands in the MVP. `ecp plugins discover`, `ecp migrate` and others a
    with host and supervisor log paths (no in-process fallback).
 3. Else → in-process: `createLocalHost({ mode: "in-process" })` (same services, no HTTP
    endpoint), run the operation, stop the host, exit. Print to stderr once a tip naming why
-   (`ECP_NO_START_HOST` is set, or `--no-start-host`) and how to get the warm host. Commands that
+   (`host.autoStart` is `false`, or `--no-start-host`) and how to get the warm host. Commands that
    never auto-start (`retrieve --type schema`, `ecp config secrets *`) print no tip.
 
 If the warm host refuses the request because it began draining (for example an idle shutdown
@@ -61,11 +65,11 @@ Health `draining` → wait and retry like the relay (09), up to 30 s.
 **Never auto-start:** `ecp host status|stop|restart|logs|reload` (status when down stays exit
 4); `ecp config secrets *`; `ecp plugins install|uninstall|link|update|reset|inspect`;
 `ecp retrieve --type schema` (in-process or warm host, never spawns a supervisor). `ecp host start`, `ecp mcp
-start`, and `ecp app` ignore `ECP_NO_START_HOST`.
+start`, and `ecp app` ignore `host.autoStart`.
 
 **Opt-out:** per-command `--no-start-host` on retrieve, execute, commit, and plugins list;
-global `ECP_NO_START_HOST`. A healthy host is still reused. Bench B1–B3 in-process rows set
-the env var so timings stay comparable (spec 12).
+global host setting `host.autoStart: false`. A healthy host is still reused. Bench B1–B3 in-process rows
+set it in their temp home so timings stay comparable (spec 12).
 
 ## Input and paths
 

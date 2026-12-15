@@ -217,6 +217,6 @@ increasing.
 
 ## Timing
 
-With `ECP_TIMING=1` the host/CLI prints (stderr) and records in the run record:
+With host setting `host.timing: true` the host prints (stderr) and records in the run record:
 `process.start`, `manifest.load`, `schema.compile`, `validate`, per step `plugin.import`,
 `config.resolve`, `call`, `commit`.

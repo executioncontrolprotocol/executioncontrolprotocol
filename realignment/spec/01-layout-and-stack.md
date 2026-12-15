@@ -124,6 +124,9 @@ legacy from the workspace.
 | `ECP_HOME` | `~/.ecp` | Everything (tests always set a temp dir) |
 | `ECP_DATA_DIR` | `$ECP_HOME/plugins` | oclif plugin data dir (set by the CLI) |
 | `ECP_HOST_TOKEN` | — | Passed from supervisor to host process only (never argv) |
-| `ECP_TIMING` | unset | `1` prints the per-phase timing breakdown (stderr) |
-| `ECP_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `ECP_SECRET_<KEY>` | — | Read-only secret fallback (see 05) |
+
+Everything else the user sets (auto-start, idle minutes, log level, timing, code mode access and budgets)
+is a host setting in `$ECP_HOME/host.config.json`, managed with `ecp config host` (09, 10); a value may be
+`{ "$env": "NAME" }` to read an environment variable at host start. The remaining `ECP_SUPERVISOR_*` and
+`ECP_HOST_*` variables are handoffs between CLI, supervisor and host processes, not settings.

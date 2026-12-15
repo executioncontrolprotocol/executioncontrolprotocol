@@ -26,7 +26,7 @@ This file matches the shipped MVP packages. Full decisions and diagrams live in
   the secrets provider (`ecp config secrets set`).
 - **CLI mode:** `retrieve`, `execute`, `commit`, and `plugins` (list) auto-start a detached
   supervisor when no healthy host exists (15 min idle shutdown unless opted out). `--no-start-host`
-  or `ECP_NO_START_HOST` keeps the in-process path. MCP and the App always ensure a running host.
+  or host setting `host.autoStart: false` (`ecp config host`) keeps the in-process path. MCP and the App always ensure a running host.
 
 ## Package layout
 
