@@ -75,6 +75,7 @@ catalogue as internal codes.)
 | `Formatter` | `@executioncontrolprotocol/formatter` | yes | `JsonFormatter` (`…/formatters.json`, default), `ToonFormatter` (`…/formatters.toon`) | `formatters` |
 | `Endpoint` | `@executioncontrolprotocol/endpoint` | yes | `HttpApiEndpoint` (`@executioncontrolprotocol/host.http`) | `host` |
 | `Auth` | `@executioncontrolprotocol/auth` | no | `LocalTokenAuth` (`@executioncontrolprotocol/host.token`) | `host` |
+| `CodeRunner` | `@executioncontrolprotocol/code-runner` | no | `CodeSandboxRunner` (`@executioncontrolprotocol/code-sandbox`), registered by the host | `code-sandbox` |
 
 ```ts
 interface PluginAdapter extends Lifecycle {
@@ -108,7 +109,7 @@ interface StorageProvider extends Lifecycle {
   watch(listener: (change: StorageChange) => void): () => void
 }
 interface RunStore {
-  create(record: RunRecord, manifest: ExecutionManifest): Promise<void>
+  create(record: RunRecord, manifest?: ExecutionManifest): Promise<void>   // no manifest for code runs
   update(id: string, patch: Partial<RunRecord>): Promise<void>
   writeStep(runId: string, step: StepRecord): Promise<void>
   writeState(runId: string, state: unknown): Promise<void>
@@ -153,6 +154,16 @@ interface Formatter {
 }
 
 interface Endpoint extends Lifecycle { readonly url?: string }
+
+// Runs execute({ code }) scripts. The engine hands it operations bound so that executions a script
+// starts record it as parentRunId. Never reachable from handlers, which have no operations access.
+interface CodeRunner {
+  available(): boolean                                   // false → ECP_CODE_BUSY
+  run(request: { runId: string; code: { script: string; reads?: RetrieveInput[] }; signal: AbortSignal;
+                 operations: { retrieve; commit; execute } }): Promise<{
+    status: "completed" | "failed" | "cancelled"; value?: unknown; error?: ValidationIssue
+    code: { access: "read" | "write" | "execute"; hostCalls: CodeHostCall[]; warnings?: string[] } }>
+}
 
 interface Auth {
   authenticate(request: { headers: Record<string, string | undefined> }): Promise<{ principal: "local" } | undefined>

@@ -22,17 +22,31 @@ describe("mcp relay e2e", () => {
     while (cleanups.length > 0) await cleanups.pop()?.()
   })
 
-  it("tools/list returns exactly the four protocol tools", async () => {
+  it("tools/list returns exactly three protocol tools", async () => {
     const { env } = await createCliHome()
     const session = await openMcpSession({ env })
     cleanups.push(session.close)
     const listed = await session.client.listTools()
-    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(["code", "commit", "execute", "retrieve"])
+    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(["commit", "execute", "retrieve"])
     for (const tool of listed.tools) {
       expect(tool.inputSchema).toMatchObject({ type: "object" })
       expect(tool.description?.length).toBeGreaterThan(40)
     }
   }, 60_000)
+
+  it("runs code mode through the execute tool as a code run", async () => {
+    const { env } = await createCliHome()
+    const session = await openMcpSession({ env })
+    cleanups.push(session.close)
+    const out = await callTool(session.client, "execute", {
+      code: { script: "return reads[0].data.items.length > 0", reads: [{ type: "capability", query: "echo" }] },
+    })
+    expect(out.isError).toBeUndefined()
+    expect(out.structuredContent).toMatchObject({ kind: "code", status: "completed", result: { value: true } })
+    const runId = (out.structuredContent as { runId: string }).runId
+    const stored = await callTool(session.client, "retrieve", { type: "run", id: runId })
+    expect(stored.structuredContent).toMatchObject({ item: { kind: "code" } })
+  }, 90_000)
 
   it("A1 retrieve search and id via MCP", async () => {
     const { env } = await createCliHome()
@@ -342,7 +356,7 @@ async function runStdoutPurityCheck(env: NodeJS.ProcessEnv): Promise<{
     try {
       const msg = JSON.parse(line) as { jsonrpc?: string; result?: { tools?: unknown[] }; id?: number }
       if (msg.jsonrpc !== "2.0") nonJsonLines.push(line)
-      if (msg.id === 2 && Array.isArray(msg.result?.tools) && msg.result!.tools!.length === 4) {
+      if (msg.id === 2 && Array.isArray(msg.result?.tools) && msg.result!.tools!.length === 3) {
         sawToolsList = true
       }
     } catch {

@@ -9,7 +9,6 @@
   "references": [
     { "path": "../protocol" },
     { "path": "../engine" },
-    { "path": "../code-sandbox" },
     { "path": "../host" },
     { "path": "../local" },
     { "path": "../mcp-relay" }

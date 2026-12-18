@@ -10,13 +10,11 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./schemas/*": "./schemas/*"
+    }
   },
   "types": "./dist/index.d.ts",
   "files": [
-    "dist",
-    "schemas"
+    "dist"
   ],
   "scripts": {
     "build": "tsc -b"

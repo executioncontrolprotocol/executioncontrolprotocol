@@ -6,6 +6,7 @@ import {
   resolveLaunch,
   type AppLaunchParams,
 } from "../client/index.js"
+import { registerEcpWebMcpTools, type ModelContextLike } from "../client/webmcp.js"
 import { HomeView, type OpenTarget } from "./components/HomeView.js"
 import { Workspace } from "./components/Workspace.js"
 import type { ExecutionSource } from "./hooks/useExecutionDocument.js"
@@ -60,6 +61,14 @@ export function App() {
         : undefined,
     [launch.token, markUnauthorized],
   )
+
+  // Expose the host operations to browser agents through WebMCP when the browser supports it.
+  useEffect(() => {
+    if (!client) return
+    const controller = new AbortController()
+    registerEcpWebMcpTools((document as Document & { modelContext?: ModelContextLike }).modelContext, client, controller.signal)
+    return () => controller.abort()
+  }, [client])
 
   useEffect(() => {
     const onNavigate = () => setLaunch(readLaunch())

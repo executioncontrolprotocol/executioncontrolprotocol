@@ -1,3 +1,4 @@
+import type { RetrieveInput } from "./operations.js"
 import type { ExecutionManifest, JsonValue } from "./manifest.js"
 import type { ArtifactFileRef, FileRef } from "./plugins.js"
 import type { ValidationIssue } from "./validation.js"
@@ -206,6 +207,53 @@ export interface PublishRecord {
 }
 
 /**
+ * What a run ran: an execution, or a code mode script.
+ * @category Definitions
+ */
+export type RunKind = "execution" | "code"
+
+/**
+ * What code mode scripts may do on a host, cumulative: `read` allows `ecp.retrieve`, `write` adds
+ * `ecp.commit` (executions only), `execute` adds `ecp.execute` (stored executions only).
+ * @category Definitions
+ */
+export type CodeAccess = "read" | "write" | "execute"
+
+/**
+ * One host call a code run made on the script's behalf.
+ * @category Definitions
+ */
+export interface CodeHostCall {
+  /** Operation verb. */
+  verb: "retrieve" | "commit" | "execute"
+  /** The arguments the host used (commits are logged by type, action and id only). */
+  input: Record<string, unknown>
+  /** Whether the operation succeeded. */
+  ok: boolean
+  /** Error code when `ok` is false. */
+  errorCode?: string
+  /** JSON size of the result in characters. */
+  size: number
+}
+
+/**
+ * What a code run ran and did, stored on its run record.
+ * @category Definitions
+ */
+export interface RunCodeInfo {
+  /** The script source. */
+  script: string
+  /** `retrieve` inputs resolved before the script started. */
+  reads: RetrieveInput[]
+  /** Highest access the script used. */
+  access: CodeAccess
+  /** Host calls the script made, in order. Empty until the run ends. */
+  hostCalls: CodeHostCall[]
+  /** Problems that did not fail the run, such as `ecp.retrieve` calls that were never awaited. */
+  warnings?: string[]
+}
+
+/**
  * Persisted run record (`run.json`).
  * @category Definitions
  */
@@ -216,8 +264,14 @@ export interface RunRecord {
   version: "1.0"
   /** `run-<UTC yyyymmddTHHMMSSZ>-<6 hex>`. */
   id: string
-  /** Which execution ran. */
-  execution: RunExecutionRef
+  /** `execution` when absent (older records). */
+  kind?: RunKind
+  /** Which execution ran. Absent for code runs. */
+  execution?: RunExecutionRef
+  /** Code run that started this run with `ecp.execute`. */
+  parentRunId?: string
+  /** The script and its host calls, for code runs. */
+  code?: RunCodeInfo
   /** Current status. */
   status: RunStatus
   /** Redacted run input. */
@@ -395,6 +449,10 @@ export interface RunFilter {
   status?: RunStatus
   /** Restrict to one client request id. */
   clientRequestId?: string
+  /** Restrict to one kind. */
+  kind?: RunKind
+  /** Restrict to runs a code run started. */
+  parentRunId?: string
 }
 
 /**

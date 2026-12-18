@@ -28,6 +28,7 @@ export interface RunsViewProps {
 }
 
 function belongsTo(run: RunRecord, source: ExecutionSource, executionId: string | undefined): boolean {
+  if (!run.execution) return false
   if (source.kind === "id") return run.execution.id === source.id
   if (samePath(run.execution.path, source.path)) return true
   return executionId !== undefined && run.execution.id === executionId

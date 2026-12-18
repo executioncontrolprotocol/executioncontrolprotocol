@@ -11,7 +11,17 @@ import type {
   StoredExecution,
   StoredExecutionSummary,
 } from "./objects.js"
-import type { RunEvent } from "./objects.js"
+import type { RunCodeInfo, RunEvent } from "./objects.js"
+import type {
+  CommitData,
+  CommitInput,
+  ExecuteCode,
+  ExecuteData,
+  ExecuteInput,
+  OperationResponse,
+  RetrieveData,
+  RetrieveInput,
+} from "./operations.js"
 import type { ValidationIssue } from "./validation.js"
 import type { FileStepNotes } from "./handler-files.js"
 import { DEFAULT_FILE_MAX_BYTES_SETTINGS, type FileMaxBytesSettings } from "./file-limits.js"
@@ -328,8 +338,8 @@ export interface ScratchSpace extends Lifecycle {
 }
 
 export interface RunStore {
-  /** Create a run and store the manifest copy used to resume. */
-  create(record: RunRecord, manifest: ExecutionManifest): Promise<void>
+  /** Create a run and store the manifest copy used to resume (code runs have none). */
+  create(record: RunRecord, manifest?: ExecutionManifest): Promise<void>
   /** Merge fields into a run record. */
   update(id: string, patch: Partial<RunRecord>): Promise<void>
   /** Write one step record. */
@@ -545,6 +555,66 @@ export const ScratchSpace: ServiceToken<ScratchSpace> = {
 /** Token for {@link SecretsProvider}. @category Services */
 export const SecretsProvider: ServiceToken<SecretsProvider> = {
   id: "@executioncontrolprotocol/secrets",
+  multiple: false,
+}
+
+/**
+ * Operations a code run may call. The engine binds them so executions a script starts record it as their parent.
+ * @category Services
+ */
+export interface CodeRunOperations {
+  /** `retrieve`. */
+  retrieve(input: RetrieveInput): Promise<OperationResponse<RetrieveData>>
+  /** `commit`. */
+  commit(input: CommitInput): Promise<OperationResponse<CommitData>>
+  /** `execute`. */
+  execute(input: ExecuteInput): Promise<OperationResponse<ExecuteData>>
+}
+
+/**
+ * One code run to perform.
+ * @category Services
+ */
+export interface CodeRunRequest {
+  /** Run id, already allocated. */
+  runId: string
+  /** The script and its reads. */
+  code: ExecuteCode
+  /** Aborts the script (`execute({ cancel })`). */
+  signal: AbortSignal
+  /** Operations the script's `ecp` API calls. */
+  operations: CodeRunOperations
+}
+
+/**
+ * How a code run ended.
+ * @category Services
+ */
+export interface CodeRunOutcome {
+  /** Final status. */
+  status: "completed" | "failed" | "cancelled"
+  /** The script's return value, when completed. */
+  value?: unknown
+  /** Why it failed. */
+  error?: ValidationIssue
+  /** Access used, host calls and warnings. */
+  code: Omit<RunCodeInfo, "script" | "reads">
+}
+
+/**
+ * Runs code mode scripts. Registered by the host, never reachable from inside an execution.
+ * @category Services
+ */
+export interface CodeRunner {
+  /** Whether another script may start now. */
+  available(): boolean
+  /** Run one script to the end. Never throws for script failures. */
+  run(request: CodeRunRequest): Promise<CodeRunOutcome>
+}
+
+/** Token for {@link CodeRunner}. @category Services */
+export const CodeRunner: ServiceToken<CodeRunner> = {
+  id: "@executioncontrolprotocol/code-runner",
   multiple: false,
 }
 
