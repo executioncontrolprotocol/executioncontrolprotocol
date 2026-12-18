@@ -3,6 +3,7 @@
  * @category Definitions
  */
 export { PROTOCOL_VERSION } from "./constants.js"
+export { COMMIT_DESCRIPTION, EXECUTE_DESCRIPTION, RETRIEVE_DESCRIPTION } from "./tool-descriptions.js"
 export {
   CAPABILITY_ID_PATTERN,
   CONFIG_NAME_PATTERN,

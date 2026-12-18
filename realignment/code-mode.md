@@ -165,9 +165,19 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
   Capabilities needing Node SDKs, fs or native code run on a Node host, reached through a `RemotePluginAdapter` that
   forwards a one-step `execute`. `FileRef` bytes cross through the `ArtifactStore`. The host has no CORS and uses token
   and Origin checks, so a remote hop needs a bridge (in Electron, the main process).
-- **WebMCP** is an adapter, not the foundation. Chromium ships it by default from M157 (origin trial M149-M156; behind
-  the experimental web platform features flag before). Electron 45 ships Chromium 156. Electron has no consumer for
-  page-registered tools, so the client keeps its own tool registry and WebMCP is registered on top.
+- **WebMCP** is an adapter, not the foundation. The API is `document.modelContext` (`registerTool`, `getTools`,
+  `executeTool`). As of 2026-12 it is an origin trial in Chrome and Edge (Chrome 149 to 162) and needs a secure context
+  (`localhost` counts); `chrome://flags/#enable-webmcp-testing` enables it locally, and Chromium 159 exposes it with
+  `--enable-features=WebMCP`. Tools marked `consequentialHint` make the browser confirm with the person when an agent
+  calls them. Electron has no consumer for page-registered tools, so a client keeps its own tool registry and WebMCP is
+  registered on top.
+- **WebMCP option A (implemented).** The App, served by the host, registers `retrieve`, `execute` and `commit` with
+  the relay's descriptions (shared from `protocol/tool-descriptions`) and input schemas, and forwards each call to the host
+  HTTP API. Code mode is `execute` with `code`, so the script still runs in the host sandbox: a browser agent with no
+  disk or CLI access gets sandboxed code execution, run history and the host's `code.access` limits. `retrieve` is
+  marked `readOnlyHint`; `execute` and `commit` are marked `consequentialHint`. A page without a host token registers
+  nothing. This is the shape for a packaged client that starts a local host, or for a page talking to a remote host.
+  Option B, the whole host running inside the tab, is still phase 4.
 
 ## Phases
 
@@ -176,7 +186,8 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
 2. `code-sandbox` package and code mode (now `execute` with `code`) with pre-resolved reads, read access, the host-call log, the dependency lint and
    boundary tests, over MCP.
 3. Async `ecp.retrieve`.
-4. Browser host spike (precompiled validators, IndexedDB services, bundled plugins, WebMCP shim exposing the same tools).
+4. Browser host spike (precompiled validators, IndexedDB services, bundled plugins), reusing the WebMCP tools the App
+   already registers.
 5. Capability `runtimes` field and remote hop to a Node host.
 6. Commit and execute access with the guardrails above.
 7. Electron shell with an egress allowlist (`connect-src` and `session.webRequest`), `contextIsolation` and `sandbox`

@@ -22,6 +22,16 @@ views, runs and edits executions on the canvas. The JSON view stays read-only.
   when `dir` is given, saved executions (`retrieve { type: "execution" }`), recent runs
   (`retrieve { type: "run" }`), and a field to open any path as a working copy.
 
+## WebMCP tools
+
+When the browser exposes WebMCP (`document.modelContext`) and the App has a host token, the App registers three
+tools for browser agents: `retrieve`, `execute` and `commit`, with the same descriptions (`protocol/tool-descriptions`)
+and input schemas as the MCP relay (09). Each call goes to the host HTTP API with the App's token and returns the host
+envelope; a failure to reach the host returns an `ECP_HOST_UNAVAILABLE` envelope, never a thrown error. Code mode is
+`execute` with `code` and runs in the host sandbox (06). `retrieve` carries `readOnlyHint`; `execute` and `commit`
+carry `consequentialHint`, so the browser confirms with the person before an agent runs them. Tools are unregistered
+when the App loses its host client. Without WebMCP the App registers nothing and works as before.
+
 ## Views
 
 | View | Content | Data |
@@ -171,6 +181,9 @@ the open `.ecp.json` and the scripts it references.
 
 ## Tests
 
+- `webmcp.spec.ts` runs Chromium with `--enable-features=WebMCP`, lists the App's tools with `getTools()` and calls
+  them with `executeTool()` as an agent would: contracts and hints, a code run that commits and runs an execution in the
+  host, error envelopes, and no tools without a token. It skips itself when the browser has no WebMCP.
 - Unit (Vitest + jsdom): manifest → graph mapping for every node kind and marker, flow-line derivation (`flowEdges`: one case per rule), tree layout invariants; run-event →
   status mapping; input form generation from `accepts`.
 - Playwright (against a real host started in a temp `ECP_HOME` with `plugin-test` linked):

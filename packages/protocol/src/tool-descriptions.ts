@@ -1,6 +1,7 @@
 /**
- * Normative MCP tool descriptions (spec 09). Keep wording changes intentional — snapshot-tested.
- * @category MCP
+ * Normative tool descriptions shared by every tool surface: the MCP relay and the App WebMCP tools (spec 09).
+ * Keep wording changes intentional; they are snapshot-tested.
+ * @category Tools
  */
 export const RETRIEVE_DESCRIPTION = [
   "Read ECP objects from the local host: capabilities, executions, configs, runs, plugins, formatters, or editor schema files (type schema).",
@@ -12,7 +13,7 @@ export const RETRIEVE_DESCRIPTION = [
 ].join(" ")
 
 /**
- * @category MCP
+ * @category Tools
  */
 export const EXECUTE_DESCRIPTION = [
   "Validate or run an execution on the local host.",
@@ -28,7 +29,7 @@ export const EXECUTE_DESCRIPTION = [
 ].join(" ")
 
 /**
- * @category MCP
+ * @category Tools
  */
 export const COMMIT_DESCRIPTION = [
   "Create, update, or delete a stored execution or config on the local host. Commit writes to storage only, never to a file.",

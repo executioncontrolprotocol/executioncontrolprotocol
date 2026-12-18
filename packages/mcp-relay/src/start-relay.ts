@@ -6,8 +6,8 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js"
 import type { CommitInput, ExecuteInput, RetrieveInput } from "@executioncontrolprotocol/protocol"
-import { COMMIT_DESCRIPTION, EXECUTE_DESCRIPTION, RETRIEVE_DESCRIPTION } from "./descriptions.js"
 import { formatEnvelope } from "./format.js"
+import { COMMIT_DESCRIPTION, EXECUTE_DESCRIPTION, RETRIEVE_DESCRIPTION } from "@executioncontrolprotocol/protocol"
 import { forwardCommit, forwardExecute, forwardRetrieve } from "./forward.js"
 import { relayLog } from "./log.js"
 import { commitInputSchema, executeInputSchema, retrieveInputSchema } from "./schemas.js"
