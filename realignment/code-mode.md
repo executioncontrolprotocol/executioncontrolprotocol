@@ -1,6 +1,9 @@
 # Code mode: a sandboxed ECP API for agent-written code
 
-**Status:** phases 2, 3 and 6 implemented (`packages/code-sandbox`, `POST /v1/code`, relay `code` tool, `ecp code`: reads, async `ecp.retrieve`, `ecp.commit` and `ecp.execute` behind the host access setting); phases 4, 5 and 7 are plan only. Code-run records are not stored yet. See **As built** below for where the code differs from this design. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
+**Status:** phases 2, 3 and 6 implemented: `execute({ code: { script, reads } })` runs a script as a code run on every
+surface (MCP `execute` tool, `POST /v1/execute`, `ecp execute --script`), with async `ecp.retrieve`, `ecp.commit` and
+`ecp.execute` behind the host access setting, and code runs stored in run history. Phases 4, 5 and 7 are plan only.
+See **As built** notes below. **Origin:** a design conversation (2026-12) about letting an agent write JavaScript
 that works over ECP data (runs, steps, errors, traces) without round-tripping that data through the model, in a way that
 runs the same in Node hosts and in a browser host, and is not an OS escape hatch.
 
@@ -12,14 +15,16 @@ JS in QuickJS, but it sees only its step input, so the agent would have to paste
 
 ## Direction
 
-1. **Code mode is a core host feature at the tool layer. It is not a plugin, not a capability, and not part of
-   executions.** No manifest step can invoke it, no stored execution can contain it, and nothing running inside an
-   execution can reach it. It is available only to the agent through the tool surface.
-2. **One package, inherited by every tool surface.** A new package (working name `packages/code-sandbox`) provides the
-   sandbox and a `code` operation. The MCP relay and the WebMCP adapter both expose it as a fourth tool (working name
-   `code`: input is the script, an `allow` permission set, and optional pre-resolved reads; output is the script's
-   return value in the usual operation envelope). This replaces the earlier idea of running code through `execute` with
-   an inline manifest.
+1. **Code mode is a core host feature, never part of an execution.** It is not a plugin, not a capability and not a
+   step. No manifest can invoke it, no stored execution can contain it, and nothing running inside an execution can
+   reach it. This boundary is the hard rule (see Separation below).
+2. **Same surface, separate runs.** Code mode is a variant of the `execute` operation: `execute({ code: { script,
+   reads } })` instead of `execute({ execution })`. Every surface that executes (MCP `execute` tool, HTTP
+   `POST /v1/execute`, `ecp execute --script`) runs scripts with no extra tool or route, and each script becomes a
+   **code run** in the same run history as executions, with `kind: "code"`. Exposing code mode on the execute surface
+   does not put it inside executions: the script is an operation input, not manifest content, and handlers inside a
+   run have no access to operations. (An earlier build exposed it as a separate fourth `code` tool and
+   `POST /v1/code`; that was replaced before release so surfaces stay uniform and code runs get history.)
 3. **A small ECP API inside the sandbox** (`ecp.retrieve`, later maybe `ecp.commit` / `ecp.execute`) so scripts read what
    they need inside the sandbox and return only a small result. The API is a thin binding over the same
    `createOperations` result the tools use, so validation, ids and secret redaction behave identically.
@@ -35,6 +40,21 @@ JS in QuickJS, but it sees only its step input, so the agent would have to paste
 - Memory limit, stack limit and an interrupt handler for deadlines are available. Meter CPU time separately from time
   spent awaiting host calls.
 - Fresh runtime or context per call; JSON-copy and deep-freeze values at the boundary; no host objects leak in.
+
+## Code runs
+
+- **Record.** A code run is a run record with `kind: "code"`, no `execution`, no manifest copy and no steps. It stores
+  `code: { script, reads, access, hostCalls, warnings? }` and its value as `result: { value }`. Failures are runs with
+  `status: "failed"` and an `error` (`ECP_CODE_FAILED`, `ECP_CODE_TIMEOUT`, `ECP_CODE_RESULT_INVALID`), exactly like a
+  failed execution run.
+- **History and retrieval.** `retrieve { type: "run" }` lists both kinds; `filter.kind` narrows to `code` or
+  `execution`, and `filter.parentRunId` lists the executions a code run started (they carry `parentRunId`).
+- **Run controls.** `wait`, `waitTimeoutMs`, `clientRequestId` (dedup and relay recovery after a dropped connection),
+  `output` and `cancel` work as for executions. `cancel` aborts the script and cancels the executions it started.
+  `resume` and `mode: "validate"` do not apply to code runs.
+- **Engine boundary.** The engine never imports `code-sandbox`. It hands `code` inputs to the `CodeRunner` service,
+  which the host registers (`CodeSandboxRunner`), along with operations bound so that child executions record the
+  code run as their parent. A `code` request from inside a code run is refused, so call depth stays exactly one.
 
 ## Permissions: one API, host-set access
 
@@ -81,8 +101,9 @@ cannot be pushed out. Once `execute` works, a script can read data and send it t
   host checks each verb it receives, and CPU timeouts are detected by flag, not by parsing error text.
 - **Host faults never escape.** Every async callback into the sandbox is caught and reported as a script failure.
 - **Commits are logged by type, action and id only**, so the call log does not echo whole manifests back.
-- **At most 4 concurrent scripts per host** (`ECP_CODE_BUSY`), and a code call is never resent after a dropped
-  connection, because it may already have committed or executed.
+- **At most 4 concurrent scripts per host** (`ECP_CODE_BUSY`). After a dropped connection the relay and CLI look the
+  code run up by its `clientRequestId` instead of running the script again, because it may already have committed or
+  executed.
 
 Residual risks, accepted:
 
@@ -101,15 +122,15 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
 
 - **No manifest surface.** There is no capability id, no `code` value, no schema entry and no `$script` path that reaches
   the sandbox. The execution manifest, validation (L1-L3) and the executor know nothing about it.
-- **Separate package, one-way dependencies.** `packages/code-sandbox` depends on `protocol` and receives the operations
-  object as an argument. `engine`, `executor`, `plugin-sdk`, `quickjs` and every plugin must not import it. Only the
-  surface packages (`mcp-relay`, the host route, the WebMCP adapter) import it.
+- **Separate package, one-way dependencies.** `packages/code-sandbox` depends on `protocol` and receives operations as
+  arguments. `engine`, `executor`, `plugin-sdk`, `quickjs` and every plugin must not import it. Only the host (which
+  registers the runner) imports it.
 - **No shared code (as built).** The design allowed a small shared module for WASM loading, deep-freeze and limits. As
   built there is none: `code-sandbox` and `quickjs` each load quickjs-emscripten themselves and share no code, which is
   stricter separation at the cost of a little duplication.
-- **No service token (as built).** The design proposed a `CodeSandbox` service token with branded types. As built, code
-  mode is a plain function (`createCodeOperation`) that the host wires to its operations; it is never registered in the
-  engine's service container, so there is no `ExpressionEngine` to fall back to or confuse it with.
+- **Service token (as built).** `CodeRunner` is its own service token, separate from `ExpressionEngine`, implemented by
+  `CodeSandboxRunner` in `code-sandbox` and registered by the host. The engine only sees the token, so it never imports
+  the sandbox. Inputs and results use distinct types; there is no fallback between the two engines.
 - **Dependency check.** A unit test (run by the CI `unit` job) fails if anything in `engine`, `quickjs`, `plugin-sdk`,
   `protocol` or `plugins/*` imports `code-sandbox`, or if `code-sandbox` imports engine internals.
 - **Tests that pin the boundary.** `core.transform` and `if` contexts expose no `ecp` global and no host function (assert
@@ -118,13 +139,9 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
 
 ## Records, replay and audit
 
-- Code mode reads live state, so it is not deterministic. Every call should record its host calls (verb, arguments,
-  result or digest) and its script source, so it can be audited and replayed from the log.
-- **As built:** each call returns its host-call log (verb, input, ok, error code, size), run id and access used to the
-  caller, and executions it starts carry `clientRequestId` `code:RUNID:N`. Nothing is stored: there is no code-run
-  record, no stored script source and no retrieval yet. This is the main gap against the design.
-- Code runs need their own record kind so they never get confused with execution runs. Where they live and how they are
-  retrieved is open (see Open questions).
+- Code mode reads live state, so it is not deterministic. Each code run stores its script source, reads and host-call
+  log (verb, input, ok, error code, size) on its run record, so it can be audited and compared later. Results of host
+  calls are not stored (only their size); replaying a run exactly would need them and is not built.
 
 ## Data access without the model
 
@@ -140,7 +157,7 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
   `PluginAdapter` registering bundled plugins, and a `createOperations` entry point with no HTTP. Code mode runs wherever
   that host runs, in-process in the browser and in the host process on Node.
 - **Node transport (implemented).** The relay is stdio and proxies to the host over HTTP, and the host owns the stores.
-  The host serves `POST /v1/code` and the relay forwards the `code` tool to it.
+  Code runs travel as ordinary `execute` calls (`POST /v1/execute`).
 - Browser blockers: `local/*` is Node-only; Ajv compiles with `new Function` (use Ajv standalone or precompiled
   validators under CSP); quickjs needs `wasm-unsafe-eval` under CSP; small `process.*` and `createRequire` leftovers.
 - **Dual runtimes (return of the old browser/Node split).** Plugin manifests would declare where a capability can run
@@ -156,7 +173,7 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
 
 1. Optional proof in Node today: an agent running JS through `execute` with `core.transform` against stored runs, to
    validate the workflow before building anything. Throwaway.
-2. `code-sandbox` package and the `code` tool with pre-resolved reads, read access, the host-call log, the dependency lint and
+2. `code-sandbox` package and code mode (now `execute` with `code`) with pre-resolved reads, read access, the host-call log, the dependency lint and
    boundary tests, over MCP.
 3. Async `ecp.retrieve`.
 4. Browser host spike (precompiled validators, IndexedDB services, bundled plugins, WebMCP shim exposing the same tools).
@@ -167,8 +184,6 @@ The escape hatch (`ecp` API, access levels, async host calls) must not be able t
 
 ## Open questions
 
-- Whether code mode should stay a fourth operation or become a variant of `execute` (`execute` with a script instead of
-  an execution), so surfaces stay uniform and code runs share run history with a different kind.
-- Where code runs are retrieved from (a new `retrieve` type, or a separate read path). Code run records are not stored yet.
+- Whether host-call results should be stored (or digested) so code runs can be replayed exactly.
 - Is the quickjs-emscripten deferred-promise pattern sufficient, or is Asyncify needed anywhere?
-- Should `code` appear in the App as a first-class view, given it is deliberately not a graph node?
+- How the App shows code runs: today they appear in recent runs labelled `code`, with no detail view.

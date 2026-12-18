@@ -5,23 +5,165 @@
   "additionalProperties": false,
   "properties": {
     "execution": {},
-    "input": { "type": "object" },
-    "mode": { "enum": ["run", "validate"] },
-    "wait": { "type": "boolean" },
-    "waitTimeoutMs": { "type": "integer", "minimum": 0 },
+    "input": {
+      "type": "object"
+    },
+    "mode": {
+      "enum": [
+        "run",
+        "validate"
+      ]
+    },
+    "wait": {
+      "type": "boolean"
+    },
+    "waitTimeoutMs": {
+      "type": "integer",
+      "minimum": 0
+    },
     "output": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path"],
-      "properties": { "path": { "type": "string", "minLength": 1 } }
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
-    "clientRequestId": { "type": "string" },
-    "resume": { "type": "string", "minLength": 1 },
-    "cancel": { "type": "string", "minLength": 1 }
+    "clientRequestId": {
+      "type": "string"
+    },
+    "resume": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cancel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script"
+      ],
+      "properties": {
+        "script": {
+          "type": "string",
+          "minLength": 1,
+          "description": "JavaScript async function body; ends with return <value>."
+        },
+        "reads": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object"
+          },
+          "description": "retrieve inputs resolved before the script starts."
+        }
+      }
+    }
   },
   "oneOf": [
-    { "required": ["execution"], "not": { "anyOf": [{ "required": ["resume"] }, { "required": ["cancel"] }] } },
-    { "required": ["resume"], "not": { "anyOf": [{ "required": ["execution"] }, { "required": ["cancel"] }] } },
-    { "required": ["cancel"], "not": { "anyOf": [{ "required": ["execution"] }, { "required": ["resume"] }] } }
+    {
+      "required": [
+        "execution"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "resume"
+            ]
+          },
+          {
+            "required": [
+              "cancel"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "code"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "execution"
+            ]
+          },
+          {
+            "required": [
+              "resume"
+            ]
+          },
+          {
+            "required": [
+              "cancel"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "resume"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "execution"
+            ]
+          },
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "cancel"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "cancel"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "execution"
+            ]
+          },
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "resume"
+            ]
+          }
+        ]
+      }
+    }
   ]
 }

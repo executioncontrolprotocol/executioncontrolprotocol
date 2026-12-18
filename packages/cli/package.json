@@ -26,7 +26,6 @@
     "build": "tsc -b && node ../../scripts/check-oclif-manifest.mjs --write"
   },
   "dependencies": {
-    "@executioncontrolprotocol/code-sandbox": "workspace:*",
     "@executioncontrolprotocol/engine": "workspace:*",
     "@executioncontrolprotocol/host": "workspace:*",
     "@executioncontrolprotocol/local": "workspace:*",

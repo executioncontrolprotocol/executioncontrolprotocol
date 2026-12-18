@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import type { CodeAccess, CodeLimits } from "@executioncontrolprotocol/code-sandbox"
-import type { EnvRef } from "@executioncontrolprotocol/protocol"
+import type { CodeLimits } from "@executioncontrolprotocol/code-sandbox"
+import type { CodeAccess, EnvRef } from "@executioncontrolprotocol/protocol"
 
 /**
  * Host settings file in `$ECP_HOME`. Written only by `ecp config host`, never by MCP or the HTTP API.

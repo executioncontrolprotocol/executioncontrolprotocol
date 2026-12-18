@@ -6,12 +6,11 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js"
 import type { CommitInput, ExecuteInput, RetrieveInput } from "@executioncontrolprotocol/protocol"
-import type { CodeInput } from "@executioncontrolprotocol/code-sandbox"
-import { CODE_DESCRIPTION, COMMIT_DESCRIPTION, EXECUTE_DESCRIPTION, RETRIEVE_DESCRIPTION } from "./descriptions.js"
+import { COMMIT_DESCRIPTION, EXECUTE_DESCRIPTION, RETRIEVE_DESCRIPTION } from "./descriptions.js"
 import { formatEnvelope } from "./format.js"
-import { forwardCode, forwardCommit, forwardExecute, forwardRetrieve } from "./forward.js"
+import { forwardCommit, forwardExecute, forwardRetrieve } from "./forward.js"
 import { relayLog } from "./log.js"
-import { codeInputSchema, commitInputSchema, executeInputSchema, retrieveInputSchema } from "./schemas.js"
+import { commitInputSchema, executeInputSchema, retrieveInputSchema } from "./schemas.js"
 import { VERSION } from "./version.js"
 
 /**
@@ -57,11 +56,6 @@ export async function startRelay(options: StartRelayOptions): Promise<void> {
         description: COMMIT_DESCRIPTION,
         inputSchema: commitInputSchema,
       },
-      {
-        name: "code",
-        description: CODE_DESCRIPTION,
-        inputSchema: codeInputSchema,
-      },
     ],
   }))
 
@@ -79,10 +73,6 @@ export async function startRelay(options: StartRelayOptions): Promise<void> {
       }
       if (name === "commit") {
         const envelope = await forwardCommit({ cwd, home, ecpBin }, args as unknown as CommitInput)
-        return formatEnvelope(envelope) as CallToolResult
-      }
-      if (name === "code") {
-        const envelope = await forwardCode({ cwd, home, ecpBin }, args as unknown as CodeInput)
         return formatEnvelope(envelope) as CallToolResult
       }
       return {

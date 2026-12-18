@@ -33,12 +33,12 @@ export class LocalRunStore implements RunStore {
     private readonly emit: (change: StorageChange) => void,
   ) {}
 
-  /** Create a run directory and write the record + manifest. */
-  async create(record: RunRecord, manifest: ExecutionManifest): Promise<void> {
+  /** Create a run directory and write the record, plus the manifest copy for execution runs. */
+  async create(record: RunRecord, manifest?: ExecutionManifest): Promise<void> {
     mkdirSync(this.paths.runDir(record.id), { recursive: true })
     mkdirSync(this.paths.runStepsDir(record.id), { recursive: true })
     await atomicWriteText(this.paths.runRecord(record.id), stableStringify(record))
-    await atomicWriteText(this.paths.runManifest(record.id), stableStringify(manifest))
+    if (manifest) await atomicWriteText(this.paths.runManifest(record.id), stableStringify(manifest))
     this.emit({ type: "run", id: record.id, action: "put" })
   }
 
@@ -131,7 +131,9 @@ export class LocalRunStore implements RunStore {
     for (const id of ids) {
       const record = await this.readRecord(id)
       if (!record) continue
-      if (filter.executionId && record.execution.id !== filter.executionId) continue
+      if (filter.executionId && record.execution?.id !== filter.executionId) continue
+      if (filter.kind && (record.kind ?? "execution") !== filter.kind) continue
+      if (filter.parentRunId && record.parentRunId !== filter.parentRunId) continue
       if (filter.status && record.status !== filter.status) continue
       if (filter.clientRequestId && record.clientRequestId !== filter.clientRequestId) continue
       records.push(record)

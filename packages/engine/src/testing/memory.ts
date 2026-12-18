@@ -52,7 +52,7 @@ interface SavedExecution {
 
 interface SavedRun {
   record: RunRecord
-  manifest: ExecutionManifest
+  manifest?: ExecutionManifest
   steps: StepRecord[]
   events: RunEvent[]
   state?: Record<string, unknown>
@@ -272,7 +272,7 @@ export class MemoryStorage implements StorageProvider {
     const runs = this.runRecords
     const emit = (change: StorageChange): void => this.emit(change)
     return {
-      async create(record: RunRecord, manifest: ExecutionManifest): Promise<void> {
+      async create(record: RunRecord, manifest?: ExecutionManifest): Promise<void> {
         runs.set(record.id, { record, manifest, steps: [], events: [], loopPartials: new Map() })
         emit({ type: "run", id: record.id, action: "put" })
       },
@@ -321,7 +321,9 @@ export class MemoryStorage implements StorageProvider {
         return [...runs.values()]
           .map((saved) => saved.record)
           .filter((record) => {
-            if (filter.executionId && record.execution.id !== filter.executionId) return false
+            if (filter.executionId && record.execution?.id !== filter.executionId) return false
+            if (filter.kind && (record.kind ?? "execution") !== filter.kind) return false
+            if (filter.parentRunId && record.parentRunId !== filter.parentRunId) return false
             if (filter.status && record.status !== filter.status) return false
             if (filter.clientRequestId && record.clientRequestId !== filter.clientRequestId) return false
             return true

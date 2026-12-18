@@ -130,6 +130,28 @@ describe("LocalStorage extra branches", () => {
     expect((await storage.runs.list({ status: "completed" }, 10)).map((r) => r.id)).toEqual(["run-a"])
     expect((await storage.runs.list({ executionId: "other" }, 10)).map((r) => r.id)).toEqual(["run-b"])
     expect((await storage.runs.list({ clientRequestId: "c1" }, 10)).map((r) => r.id)).toEqual(["run-a"])
+    await storage.runs.create({
+      schema: "@executioncontrolprotocol.run",
+      version: "1.0",
+      id: "run-code",
+      kind: "code",
+      code: { script: "return 1", reads: [], access: "read", hostCalls: [] },
+      status: "completed",
+      input: {},
+      result: { value: 1 },
+      error: null,
+      startedAt: "2026-11-14T00:00:03.000Z",
+      plugins: {},
+      host: { version: VERSION, pid: 1, mode: "in-process" },
+      warnings: [],
+      publishes: [],
+    })
+    await storage.runs.update("run-b", { parentRunId: "run-code" })
+    expect(await storage.runs.getManifest("run-code")).toBeUndefined()
+    expect((await storage.runs.list({ kind: "code" }, 10)).map((r) => r.id)).toEqual(["run-code"])
+    expect((await storage.runs.list({ kind: "execution" }, 10)).map((r) => r.id)).toEqual(["run-a", "run-b"])
+    expect((await storage.runs.list({ parentRunId: "run-code" }, 10)).map((r) => r.id)).toEqual(["run-b"])
+    expect((await storage.runs.list({ executionId: "echo" }, 10)).map((r) => r.id)).toEqual(["run-a"])
     await expect(storage.runs.update("missing", { status: "failed" })).rejects.toBeInstanceOf(StorageError)
     expect(await storage.runs.get("missing")).toBeUndefined()
     expect(await storage.runs.getManifest("missing")).toBeUndefined()

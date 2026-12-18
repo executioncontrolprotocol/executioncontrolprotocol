@@ -10,7 +10,7 @@ import {
   type ServiceClass,
   type ServiceLookup,
 } from "@executioncontrolprotocol/engine"
-import type { CodeAccess, CodeLimits } from "@executioncontrolprotocol/code-sandbox"
+import { CodeSandboxRunner, type CodeLimits } from "@executioncontrolprotocol/code-sandbox"
 import { JsonFormatter, ToonFormatter } from "@executioncontrolprotocol/formatters"
 import {
   LocalArtifactStore,
@@ -43,6 +43,9 @@ import {
   type ScratchSpace as ScratchSpaceService,
   type SecretsProvider as SecretsProviderService,
   type StorageProvider as StorageProviderService,
+  CodeRunner,
+  type CodeAccess,
+  type CodeRunnerService,
 } from "@executioncontrolprotocol/protocol"
 import { QuickJsExpressionEngine } from "@executioncontrolprotocol/quickjs"
 import { LocalTokenAuth } from "./auth/local-token-auth.js"
@@ -182,6 +185,9 @@ export async function createLocalHost(options: CreateLocalHostOptions): Promise<
     .use(LocalEditorSchemaFiles as ServiceClass<EditorSchemaFilesService>, EditorSchemaFiles, {
       options: { writeRef: editorWriteRef },
     })
+    .use(CodeSandboxRunner as ServiceClass<CodeRunnerService>, CodeRunner, {
+      options: { access: options.codeAccess ?? "read", ...(options.codeLimits ? { limits: options.codeLimits } : {}) },
+    })
 
   if (mode === "server") {
     const listenPort = port ?? 0
@@ -195,8 +201,6 @@ export async function createLocalHost(options: CreateLocalHostOptions): Promise<
           token: token!,
           exitOnShutdown: options.exitOnShutdown === true,
           ...(options.appRoot ? { appRoot: options.appRoot } : {}),
-          ...(options.codeAccess ? { codeAccess: options.codeAccess } : {}),
-          ...(options.codeLimits ? { codeLimits: options.codeLimits } : {}),
         },
       })
   }

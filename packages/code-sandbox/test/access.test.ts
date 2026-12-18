@@ -180,19 +180,43 @@ describe("code mode access", () => {
     ])
   })
 
-  it("stamps lineage on executes and logs every call", async () => {
+  it("uses the given run id, logs every call and clamps waits to the wall cap", async () => {
     const { host, execute } = makeHost()
     const script =
       "const a = await ecp.execute({ execution: { id: 'e1' } }); const b = await ecp.execute({ execution: { id: 'e2' }, waitTimeoutMs: 999999999 }); return [a.ok, b.ok]"
-    const out = await createCodeOperation(host)({ script })
-    expect(out).toMatchObject({ ok: true, data: { value: [true, true] } })
+    const out = await createCodeOperation(host)({ script }, { runId: "run-code-1" })
+    expect(out).toMatchObject({ ok: true, data: { runId: "run-code-1", value: [true, true] } })
     if (!out.ok) return
     expect(out.data.hostCalls.map((call) => call.verb)).toEqual(["execute", "execute"])
-    const first = execute.mock.calls[0]?.[0] as { clientRequestId: string }
-    const second = execute.mock.calls[1]?.[0] as { clientRequestId: string; waitTimeoutMs: number }
-    expect(first.clientRequestId).toBe(`code:${out.data.runId}:1`)
-    expect(second.clientRequestId).toBe(`code:${out.data.runId}:2`)
+    const first = execute.mock.calls[0]?.[0] as { clientRequestId?: string }
+    const second = execute.mock.calls[1]?.[0] as { waitTimeoutMs: number }
+    expect(first.clientRequestId).toBeUndefined()
     expect(second.waitTimeoutMs).toBeLessThanOrEqual(120_000)
+  })
+
+  it("stops when cancelled and cancels the executions it started", async () => {
+    const { host, execute, retrieve } = makeHost()
+    retrieve.mockImplementation(async (input: { filter?: { parentRunId?: string } }) =>
+      input.filter?.parentRunId
+        ? { ok: true, data: { type: "run", items: [{ id: "run-child", status: "running" }], total: 1 } }
+        : new Promise((resolve) => setTimeout(() => resolve({ ok: true, data: { type: "run", items: [] } }), 20)),
+    )
+    const controller = new AbortController()
+    const pending = createCodeOperation(host)(
+      { script: "await ecp.execute({ execution: { id: 'e' }, wait: false }); while (true) await ecp.retrieve({ type: 'run' })" },
+      { runId: "run-code-2", signal: controller.signal },
+    )
+    setTimeout(() => controller.abort(), 50)
+    const out = await pending
+    expect(out).toMatchObject({ ok: false, error: { code: "ECP_RUN_CANCELLED", access: "execute" } })
+    expect(execute).toHaveBeenCalledWith({ cancel: "run-child" })
+    expect(retrieve).toHaveBeenCalledWith({ type: "run", filter: { parentRunId: "run-code-2" }, limit: 100 })
+    const before = new AbortController()
+    before.abort()
+    expect(await createCodeOperation(host)({ script: "return 1" }, { signal: before.signal })).toMatchObject({
+      ok: false,
+      error: { code: "ECP_RUN_CANCELLED" },
+    })
   })
 
   it("enforces per-run commit and execute budgets", async () => {
@@ -218,7 +242,7 @@ describe("code mode access", () => {
     })
     expect(out).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
     expect(execute).toHaveBeenCalledWith({ cancel: "run-1" })
-    if (!out.ok) expect(out.error.suggestions?.join(" ")).toMatch(/clientRequestId code:/)
+    if (!out.ok) expect(out.error.suggestions?.join(" ")).toMatch(/parentRunId/)
 
     const result = await code({ script: "ecp.execute({ execution: { id: 'e' } }); return 1" })
     expect(result).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })

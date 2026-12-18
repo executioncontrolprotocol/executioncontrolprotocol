@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
-import type { CodeData, CodeInput } from "@executioncontrolprotocol/code-sandbox"
 import type {
   CommitInput,
   ExecuteData,
@@ -8,7 +7,7 @@ import type {
   OperationResponse,
   RetrieveData,
   RetrieveInput,
-  RunStatus,
+  RunRecord,
 } from "@executioncontrolprotocol/protocol"
 import { ensureHost, waitForHealthyHost, type EnsureHostOptions, type EnsuredHost } from "./host.js"
 import { relayLog } from "./log.js"
@@ -39,29 +38,6 @@ export async function forwardCommit(
 ): Promise<OperationResponse<unknown>> {
   const input = resolveCommitPaths(raw, options.cwd)
   return withRetry(options, (host) => host.client.commit(input))
-}
-
-/**
- * Forward code mode: the host resolves reads, then runs the sandbox.
- * @category MCP
- */
-export async function forwardCode(
-  options: EnsureHostOptions & { cwd: string },
-  input: CodeInput,
-): Promise<OperationResponse<CodeData>> {
-  const reads = input.reads?.map((read) => resolveRetrievePaths(read, options.cwd))
-  const call = (host: EnsuredHost) => host.client.code(reads ? { ...input, reads } : input)
-  // A script may already have committed or executed when the connection drops, so it is never resent.
-  return withRetry(options, call, {
-    onDrop: async () => ({
-      ok: false,
-      error: {
-        code: "ECP_HOST_UNAVAILABLE",
-        message: "The host connection dropped during a code call. It was not resent, because the script may already have committed or executed.",
-        suggestions: ["Check recent runs and executions with retrieve before running the script again."],
-      },
-    }),
-  })
 }
 
 /**
@@ -144,17 +120,18 @@ async function recoverExecute(
         if (runId) {
           const detail = await host.client.retrieve({ type: "run", id: runId })
           if (detail.ok && detail.data.type === "run" && "item" in detail.data) {
-            const record = detail.data.item as {
-              id: string
-              status: RunStatus
-              result?: Record<string, unknown>
-            }
+            const record = detail.data.item as RunRecord
             const data: ExecuteData = {
               runId: record.id,
+              ...(record.kind === "code" ? { kind: "code" as const } : {}),
               status: record.status,
               validation: { valid: true, issues: [], manifestHash: "", schemaHash: "" },
-              result: record.result,
+              result: record.result ?? undefined,
+              ...(record.error ? { error: record.error } : {}),
               steps: [],
+              ...(record.code
+                ? { code: { access: record.code.access, hostCalls: record.code.hostCalls, ...(record.code.warnings ? { warnings: record.code.warnings } : {}) } }
+                : {}),
             }
             return { ok: true, data }
           }

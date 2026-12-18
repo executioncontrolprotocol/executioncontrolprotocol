@@ -79,12 +79,20 @@ describe("cli e2e commands", () => {
     await waitForHost(home)
     const script =
       "const c = await ecp.commit({ type: 'execution', action: 'create', object: { schema: '@executioncontrolprotocol.execution', version: '2.0', steps: [{ id: 'echo', uses: '@executioncontrolprotocol/test.echo', input: { value: 'x' }, as: 'out' }] } }); const e = await ecp.execute({ execution: { id: 'none' } }); return [c.ok, e.ok || e.error.code]"
-    const code = await runEcp(["code", "--script", script, "--json", "--no-start-host"], { env })
+    const code = await runEcp(["execute", "--script", script, "--json", "--no-start-host"], { env })
     expect(code.code).toBe(0)
-    expect(parseJsonStdout<{ data: { access: string; value: unknown } }>(code.stdout).data).toMatchObject({
-      access: "write",
-      value: [true, "ECP_CODE_ACCESS_DISABLED"],
+    expect(parseJsonStdout<{ data: unknown }>(code.stdout).data).toMatchObject({
+      kind: "code",
+      status: "completed",
+      code: { access: "write" },
+      result: { value: [true, "ECP_CODE_ACCESS_DISABLED"] },
     })
+    const human = await runEcp(["execute", "--script", "return { n: reads.length }", "--reads", "[]", "--no-start-host"], { env })
+    expect(human.code).toBe(0)
+    expect(JSON.parse(human.stdout)).toEqual({ n: 0 })
+    expect(human.stderr).toMatch(/0 host call\(s\), access read/)
+    const both = await runEcp(["execute", "flow.ecp.json", "--script", "return 1", "--json", "--no-start-host"], { env })
+    expect(both.code).not.toBe(0)
     expect((await runEcp(["config", "host", "unset", "code.access", "--json"], { env })).code).toBe(0)
     expect((await runEcp(["host", "stop", "--force", "--json"], { env })).code).toBe(0)
   }, 120_000)

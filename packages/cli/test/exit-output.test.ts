@@ -61,6 +61,21 @@ describe("cli exit and output", () => {
       })
       printExecuteHuman({ validation: { valid: true, issues: [] } })
       printExecuteHuman({
+        runId: "r2",
+        kind: "code",
+        status: "completed",
+        result: { value: { n: 1 } },
+        code: { access: "read", hostCalls: [{}], warnings: ["dropped read"] },
+      })
+      printExecuteHuman({
+        runId: "r3",
+        kind: "code",
+        status: "failed",
+        error: { code: "ECP_CODE_FAILED", message: "boom", path: "/code/script", severity: "error", suggestions: ["await it"] },
+        code: { access: "write", hostCalls: [] },
+      })
+      printExecuteHuman({ runId: "r4", kind: "code", status: "running" })
+      printExecuteHuman({
         validation: {
           valid: false,
           issues: [{ code: "ECP_X", message: "bad", path: "/steps", severity: "error" }],

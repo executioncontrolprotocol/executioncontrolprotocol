@@ -1,6 +1,6 @@
 import type { ExecutionManifest } from "./manifest.js"
 import type { ValidationIssue, ValidationResult } from "./validation.js"
-import type { RunStatus, StepStatus } from "./objects.js"
+import type { RunStatus, StepStatus, RunCodeInfo, RunKind } from "./objects.js"
 
 /**
  * Success or refusal of an operation. A failed run is still `ok: true`.
@@ -56,6 +56,10 @@ export interface RetrieveInput {
     clientRequestId?: string
     /** List working copies (`*.ecp.json`) under this directory, as `{ path }` (execution list only). */
     dir?: string
+    /** Run kind, for runs. */
+    kind?: RunKind
+    /** Runs a code run started, for runs. */
+    parentRunId?: string
   }
   /** Extra sections for a run or execution. */
   include?: Array<"steps" | "events" | "manifest" | "state" | "document" | "scripts">
@@ -110,12 +114,25 @@ export type ExecuteExecution =
   | { id: string; patch: PatchOp[] }
 
 /**
- * Input of `execute`. Exactly one of `execution`, `resume`, `cancel`.
+ * A code mode script for `execute`. Runs in the host's sandbox, never inside an execution.
+ * @category Operations
+ */
+export interface ExecuteCode {
+  /** JavaScript async function body. Sees a frozen `reads` array and an `ecp` API; ends with `return <value>`. */
+  script: string
+  /** `retrieve` inputs resolved before the script starts. */
+  reads?: RetrieveInput[]
+}
+
+/**
+ * Input of `execute`. Exactly one of `execution`, `code`, `resume`, `cancel`.
  * @category Operations
  */
 export interface ExecuteInput {
   /** Manifest, stored id, file path, or stored id plus an unsaved patch. */
   execution?: ExecuteExecution
+  /** A code mode script, run as its own code run. */
+  code?: ExecuteCode
   /** Run input, validated against `execution.accepts`. */
   input?: Record<string, unknown>
   /** Default `run`. `validate` does not start a run. */
@@ -157,12 +174,16 @@ export type ExecuteData =
   | { validation: ValidationResult }
   | {
       runId: string
+      /** `code` for code runs; absent for executions. */
+      kind?: RunKind
       status: RunStatus
       validation: ValidationResult
       result?: Record<string, unknown>
       error?: ValidationIssue
       steps: ExecuteStepSummary[]
       warnings?: ValidationIssue[]
+      /** Code runs: access used, host calls and non-fatal warnings. The script's value is `result.value`. */
+      code?: Omit<RunCodeInfo, "script" | "reads">
     }
 
 /**

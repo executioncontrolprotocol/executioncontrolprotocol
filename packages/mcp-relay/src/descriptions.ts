@@ -21,6 +21,9 @@ export const EXECUTE_DESCRIPTION = [
   "You may also pass an inline manifest, { id }, or { id, patch } for an unsaved variant.",
   "Use output.path for large results (path relative to cwd); the tool then returns a summary.",
   "If a run is interrupted after a host restart, call execute again with resume set to the runId.",
+  "Code mode: pass code { script, reads } instead of execution to run JavaScript over ECP data without sending that data through the model. It runs as its own code run (retrieve type run, kind code), never inside an execution.",
+  "List the retrieve inputs you need in code.reads (for example { type: \"run\", id }); the script is an async function body with a frozen reads array (one { ok, data | error } envelope per read), may await ecp.retrieve({ ... }) for more, and ends with return <small JSON value>, which comes back as result.value.",
+  "Scripts have no network, filesystem, clock or timers, and no way to read secrets. They may also await ecp.commit({ type: \"execution\", ... }) (executions only) and await ecp.execute({ execution: { id } }) (stored executions only; those runs record the code run as parentRunId) when the host owner allows it (code.access: read by default, write, execute); otherwise the call returns ECP_CODE_ACCESS_DISABLED. Await every ecp call.",
   "Never pass secret values here — use `ecp config secrets set` and config objects with $secret references.",
 ].join(" ")
 
@@ -32,17 +35,4 @@ export const COMMIT_DESCRIPTION = [
   "To save a local *.ecp.json working copy, pass its path: the host reads it and every script it references, nothing is inlined.",
   "Execution create takes no id: storage assigns one and returns it; update and delete need that id and the stored integer ifVersion.",
   "Secrets are never passed through this tool — store values with `ecp config secrets set` and reference them from config objects.",
-].join(" ")
-
-/**
- * @category MCP
- */
-export const CODE_DESCRIPTION = [
-  "Run JavaScript over ECP data without sending that data through the model.",
-  "List the retrieve inputs you need in reads (same shape as the retrieve tool, for example { type: \"run\", id }); the host resolves them first.",
-  "The script is an async function body with a frozen `reads` array (one { ok, data | error } envelope per read), may `await ecp.retrieve({ ... })` for more reads (max 50), and ends with `return <small JSON value>`.",
-  "There is no network, filesystem, clock or timers, and no way to read secrets.",
-  "Scripts may also await ecp.commit({ type: \"execution\", ... }) (executions only, never configs) and await ecp.execute({ execution: { id } }) (stored executions only, started with clientRequestId code:<runId>:<n>).",
-  "Whether commit and execute work is set by the host owner (code.access in ecp config host: read by default, write, or execute); a call the host does not allow returns ECP_CODE_ACCESS_DISABLED, and the result reports the access the script used. Await every ecp call; unawaited writes fail the run.",
-  "Use it to summarise, filter or compare large runs, steps, errors and traces; results over 256 KiB are refused.",
 ].join(" ")

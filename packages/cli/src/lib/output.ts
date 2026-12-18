@@ -299,10 +299,25 @@ export function printExecuteHuman(data: unknown): void {
   }
   const run = data as {
     runId?: string
+    kind?: string
     status?: string
     steps?: Array<{ nodeId: string; status: string }>
     result?: unknown
     error?: ValidationIssue
+    code?: { access: string; hostCalls: unknown[]; warnings?: string[] }
+  }
+  if (run.kind === "code") {
+    if (run.error) {
+      process.stdout.write(`${run.error.code}  ${run.error.message}\n`)
+      for (const suggestion of run.error.suggestions ?? []) process.stdout.write(`  suggestion: ${suggestion}\n`)
+    } else if (run.result !== undefined) {
+      process.stdout.write(`${JSON.stringify((run.result as { value?: unknown }).value, null, 2)}\n`)
+    } else if (run.runId) process.stdout.write(`${run.runId}  ${run.status ?? ""}\n`)
+    for (const warning of run.code?.warnings ?? []) process.stderr.write(`warning: ${warning}\n`)
+    if (run.code) {
+      process.stderr.write(`${run.runId}  ${run.code.hostCalls.length} host call(s), access ${run.code.access}\n`)
+    }
+    return
   }
   for (const step of run.steps ?? []) {
     process.stdout.write(`${step.nodeId}  ${step.status}\n`)

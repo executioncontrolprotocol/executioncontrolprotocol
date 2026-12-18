@@ -2,12 +2,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
-import {
-  createCodeOperation,
-  type CodeInput,
-  type CodeLimits,
-  type CodeAccess,
-} from "@executioncontrolprotocol/code-sandbox"
 import { createWorkingCopyAccess, type Operations, type ServiceContext, type WorkingCopyAccess } from "@executioncontrolprotocol/engine"
 import { readRunArtifactForHttp } from "@executioncontrolprotocol/local"
 import {
@@ -52,14 +46,7 @@ export interface HttpApiEndpointOptions {
   exitOnShutdown?: boolean
   /** Absolute path to the App `dist/web` bundle. Resolved automatically when omitted. */
   appRoot?: string
-  /** What code-mode scripts may do: `read` (default), `write` or `execute`. */
-  codeAccess?: CodeAccess
-  /** Code-mode limit overrides. */
-  codeLimits?: Partial<CodeLimits>
 }
-
-/** Each code run can hold a 64 MiB sandbox for minutes, so the host runs only a few at once. */
-const MAX_CONCURRENT_CODE_RUNS = 4
 
 type HealthStatus = "starting" | "ok" | "draining"
 
@@ -75,9 +62,6 @@ export class HttpApiEndpoint implements Endpoint {
   private readonly preferredPort: number
   private readonly exitOnShutdown: boolean
   private readonly appRoot: string | undefined
-  private readonly codeAccess: CodeAccess
-  private readonly codeLimits: Partial<CodeLimits>
-  private codeRunning = 0
   private server: Server | undefined
   private operations: Operations | undefined
   private workingCopyAccess: WorkingCopyAccess | undefined
@@ -104,8 +88,6 @@ export class HttpApiEndpoint implements Endpoint {
     this.preferredPort = opts.port ?? 0
     this.exitOnShutdown = opts.exitOnShutdown === true
     this.appRoot = resolveAppRoot(opts.appRoot)
-    this.codeAccess = opts.codeAccess ?? "read"
-    this.codeLimits = opts.codeLimits ?? {}
   }
 
   /** Attach the host operations facade after the environment is ready. */
@@ -203,7 +185,7 @@ export class HttpApiEndpoint implements Endpoint {
 
       if (
         method === "POST" &&
-        (pathName === "/v1/retrieve" || pathName === "/v1/execute" || pathName === "/v1/commit" || pathName === "/v1/code")
+        (pathName === "/v1/retrieve" || pathName === "/v1/execute" || pathName === "/v1/commit")
       ) {
         this.activity.touch()
       }
@@ -256,36 +238,6 @@ export class HttpApiEndpoint implements Endpoint {
           return
         }
         const envelope = await this.ops().commit(body.value as CommitInput)
-        this.writeJson(res, statusForEnvelope(envelope), envelope)
-        return
-      }
-      if (method === "POST" && pathName === "/v1/code") {
-        const body = await readJsonBody(req)
-        if (!body.ok) {
-          this.writeJson(res, body.status, body.envelope)
-          return
-        }
-        if (this.codeRunning >= MAX_CONCURRENT_CODE_RUNS) {
-          const busy = refuse(
-            "ECP_CODE_BUSY",
-            `${MAX_CONCURRENT_CODE_RUNS} code mode scripts are already running on this host; wait for one to finish.`,
-          )
-          this.writeJson(res, statusForEnvelope(busy), busy)
-          return
-        }
-        const ops = this.ops()
-        this.codeRunning += 1
-        const envelope = await createCodeOperation(
-          {
-            retrieve: (read: RetrieveInput) => ops.retrieve(read),
-            commit: (input: CommitInput) => ops.commit(input),
-            execute: (input: ExecuteInput) => ops.execute(input),
-            access: this.codeAccess,
-          },
-          this.codeLimits,
-        )(body.value as CodeInput).finally(() => {
-          this.codeRunning -= 1
-        })
         this.writeJson(res, statusForEnvelope(envelope), envelope)
         return
       }

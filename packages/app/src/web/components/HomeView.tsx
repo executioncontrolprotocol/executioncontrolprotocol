@@ -184,9 +184,9 @@ export function HomeView({ client, dir, onOpen }: HomeViewProps) {
             {runs && runs.length > 0 ? (
               <ul className="space-y-1">
                 {runs.map((run) => {
-                  const target: OpenTarget | undefined = run.execution.id
+                  const target: OpenTarget | undefined = run.execution?.id
                     ? { id: run.execution.id }
-                    : run.execution.path
+                    : run.execution?.path
                       ? { open: run.execution.path }
                       : undefined
                   return (
@@ -200,7 +200,9 @@ export function HomeView({ client, dir, onOpen }: HomeViewProps) {
                         className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface-container-high disabled:cursor-default"
                       >
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-on-surface">
-                          {run.execution.id ?? (run.execution.path ? fileName(run.execution.path) : run.id)}
+                          {run.kind === "code"
+                            ? `code ${run.id}`
+                            : (run.execution?.id ?? (run.execution?.path ? fileName(run.execution.path) : run.id))}
                         </span>
                         <span className={runStatusClass(run.status)}>{run.status}</span>
                       </button>
