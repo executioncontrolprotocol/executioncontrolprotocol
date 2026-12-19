@@ -51,78 +51,6 @@
       ],
       "strict": true
     },
-    "code": {
-      "aliases": [],
-      "args": {},
-      "description": "Run a JavaScript function body in the code-mode sandbox over retrieve results; prints only the returned value.",
-      "enableJsonFlag": false,
-      "examples": [
-        {
-          "command": "<%= config.bin %> code --reads '[{\"type\":\"run\",\"id\":\"<runId>\",\"include\":[\"steps\"]}]' --script 'return reads[0].data.item.steps.filter((s) => !s.ok).length'",
-          "description": "Counts failed steps of a run without printing the run."
-        },
-        {
-          "command": "<%= config.bin %> code --file summarise.js --json",
-          "description": "Reads the script from a file and lets it call ecp.retrieve itself."
-        }
-      ],
-      "flags": {
-        "file": {
-          "description": "Read the script from this file; use - for stdin.",
-          "hasDynamicHelp": false,
-          "multiple": false,
-          "name": "file",
-          "type": "option"
-        },
-        "json": {
-          "allowNo": false,
-          "description": "Print one JSON object on stdout: { ok: true, data } on success, { ok: false, error } on failure.",
-          "name": "json",
-          "type": "boolean"
-        },
-        "no-start-host": {
-          "allowNo": false,
-          "description": "Do not start a background host when one is not already running.",
-          "name": "no-start-host",
-          "type": "boolean"
-        },
-        "out": {
-          "description": "Write the full JSON result to this file and print a one-line summary.",
-          "hasDynamicHelp": false,
-          "multiple": false,
-          "name": "out",
-          "type": "option"
-        },
-        "reads": {
-          "description": "JSON array of retrieve inputs resolved before the script starts (raw JSON, @file, or - for stdin).",
-          "hasDynamicHelp": false,
-          "multiple": false,
-          "name": "reads",
-          "type": "option"
-        },
-        "script": {
-          "description": "Script source (a function body that ends with `return <value>`).",
-          "hasDynamicHelp": false,
-          "multiple": false,
-          "name": "script",
-          "type": "option"
-        }
-      },
-      "hasDynamicHelp": false,
-      "hiddenAliases": [],
-      "id": "code",
-      "isESM": true,
-      "pluginAlias": "@executioncontrolprotocol/cli",
-      "pluginName": "@executioncontrolprotocol/cli",
-      "pluginType": "core",
-      "relativePath": [
-        "dist",
-        "commands",
-        "code",
-        "index.js"
-      ],
-      "strict": true
-    },
     "commit": {
       "aliases": [],
       "args": {},
@@ -496,12 +424,16 @@
           "name": "target"
         }
       },
-      "description": "Validate or run an execution file or stored id; use retrieve to inspect and commit to save manifests.",
+      "description": "Validate or run an execution file or stored id, or run a code mode script (--script); use retrieve to inspect and commit to save manifests.",
       "enableJsonFlag": false,
       "examples": [
         {
           "command": "<%= config.bin %> execute ./flow.ecp.json --validate",
           "description": "Validates the manifest without running steps; exit 0 when validation passes."
+        },
+        {
+          "command": "<%= config.bin %> execute --reads '[{\"type\":\"run\",\"id\":\"<runId>\",\"include\":[\"steps\"]}]' --script 'return reads[0].data.item.steps.filter((s) => s.status === \"failed\").length'",
+          "description": "Runs a code mode script over a run's steps and prints only the returned value."
         }
       ],
       "flags": {
@@ -544,11 +476,46 @@
           "name": "out",
           "type": "option"
         },
+        "reads": {
+          "description": "Code mode: JSON array of retrieve inputs resolved before the script starts (raw JSON, @file, or -).",
+          "hasDynamicHelp": false,
+          "multiple": false,
+          "name": "reads",
+          "type": "option"
+        },
         "resume": {
           "description": "Resume an interrupted run by run id.",
           "hasDynamicHelp": false,
           "multiple": false,
           "name": "resume",
+          "type": "option"
+        },
+        "script": {
+          "description": "Run a code mode script (an async function body ending with return <value>) as a code run.",
+          "exclusive": [
+            "script-file",
+            "resume",
+            "cancel",
+            "validate",
+            "input"
+          ],
+          "hasDynamicHelp": false,
+          "multiple": false,
+          "name": "script",
+          "type": "option"
+        },
+        "script-file": {
+          "description": "Read the code mode script from this file; use - for stdin.",
+          "exclusive": [
+            "script",
+            "resume",
+            "cancel",
+            "validate",
+            "input"
+          ],
+          "hasDynamicHelp": false,
+          "multiple": false,
+          "name": "script-file",
           "type": "option"
         },
         "validate": {

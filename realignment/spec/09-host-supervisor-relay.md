@@ -144,17 +144,14 @@ with `host.json` on clean and idle stop.
 
 - `ecp mcp start` runs `startRelay({ cwd: process.cwd() })`: an MCP server over stdio
   (`@modelcontextprotocol/sdk`, server name `ecp`, version = package version) with exactly four
-  tools: `retrieve`, `execute`, `commit` and `code`. No resources, prompts or other tools.
-  `code` is tool-layer code mode (`realignment/code-mode.md`): a QuickJS script over pre-resolved
-  `retrieve` reads, served by `POST /v1/code`. It is not an operation of the execution engine and no
-  execution, transform or expression can reach it. Scripts always get `ecp.retrieve`,
-  `ecp.commit` (executions only) and `ecp.execute` (stored ids only); the host setting `code.access`
-  (`read` by default, `write`, `execute`) decides which work, and a disallowed call returns
-  `ECP_CODE_ACCESS_DISABLED` inside the script. Every result reports the highest access used. One wall cap
-  applies to all scripts (`code.wallMs`, 120 s); budgets override with `code.maxCommits`,
-  `code.maxExecutes` and `code.maxHostCalls` (all in `host.config.json`). The MCP client approves each call. Code mode has
-  no path to secrets. The host runs at most 4 code scripts at once (`ECP_CODE_BUSY`). The relay and CLI
-  never resend a code call after the connection drops, because it may already have committed or executed.
+  tools: `retrieve`, `execute` and `commit`. No resources, prompts or other tools. Code mode is
+  `execute` with `code` (06, `realignment/code-mode.md`); there is no separate code tool or route.
+  Scripts always get `ecp.retrieve`, `ecp.commit` (executions only) and `ecp.execute` (stored ids
+  only); the host setting `code.access` (`read` by default, `write`, `execute`) decides which work.
+  The MCP client approves each call. The host registers the code runner (`CodeRunner` service) and
+  runs at most 4 scripts at once (`ECP_CODE_BUSY`). Because code runs are runs, the relay's
+  `clientRequestId` recovery (below) also covers them: a dropped connection returns the recorded
+  code run instead of running the script again.
 - Tool `inputSchema` = the operation input schemas from `protocol` (06). Those schemas include
   `path` (a working copy to save), `draft` and `scripts` on `commit`, and `filter.dir` plus
   `include: ["scripts"]` on `retrieve` (which has no `path`: it reads storage only). The `execution` field allows an inline

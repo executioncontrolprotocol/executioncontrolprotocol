@@ -15,6 +15,10 @@
       "types": "./dist/file-ref-shape.d.ts",
       "import": "./dist/file-ref-shape.js"
     },
+    "./tool-descriptions": {
+      "types": "./dist/tool-descriptions.d.ts",
+      "import": "./dist/tool-descriptions.js"
+    },
     "./schemas/*": "./schemas/*"
   },
   "types": "./dist/index.d.ts",

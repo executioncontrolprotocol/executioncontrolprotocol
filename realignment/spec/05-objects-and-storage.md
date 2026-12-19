@@ -25,7 +25,7 @@ $ECP_HOME/
 │   └── configs/<plugin-short>/<name>.json
 ├── runs/<runId>/
 │   ├── run.json                    run record
-│   ├── manifest.ecp.json           exact manifest that ran (for resume and audit)
+│   ├── manifest.ecp.json           exact manifest that ran (for resume and audit; none for code runs)
 │   ├── state.json                  latest committed state (see note below)
 │   ├── steps/<nodeId>[#i<items>][#<round>].json
 │   ├── loop-items/<nodeId>.json    finished items of an outermost forEach loop (resume)
@@ -95,6 +95,11 @@ redacted before commit (04), so `state.json` is safe to keep on disk.
   "warnings": [], "publishes": [], "timing": { … } }
 ```
 
+- `kind`: `execution` (the default when absent) or `code`. A **code run** (06, `execute` with `code`)
+  has no `execution`, no manifest copy and no steps. It stores `code: { script, reads, access, hostCalls,
+  warnings? }` (the script, its pre-resolved reads, the highest access it used and every host call it
+  made, with commits logged by type, action and id only) and its value as `result: { value }`.
+- `parentRunId`: set on execution runs a code run started with `ecp.execute`.
 - `publishes`: one entry per successful publish step (`role: "publish"` on the capability). Each
   records `stepId`, `round`, `capabilityId`, `at`, the source `FileRef` (headers stripped),
   the published `url` (query retained), and a `locator` map from `publish.locatorFields` on the

@@ -3,62 +3,290 @@
   "$id": "ecp://protocol/run.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "version", "id", "execution", "status", "input", "result", "error", "startedAt", "plugins", "host", "warnings", "publishes"],
+  "required": [
+    "schema",
+    "version",
+    "id",
+    "status",
+    "input",
+    "result",
+    "error",
+    "startedAt",
+    "plugins",
+    "host",
+    "warnings",
+    "publishes"
+  ],
   "properties": {
-    "schema": { "const": "@executioncontrolprotocol.run" },
-    "version": { "const": "1.0" },
-    "id": { "type": "string", "pattern": "^run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$" },
+    "schema": {
+      "const": "@executioncontrolprotocol.run"
+    },
+    "version": {
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$"
+    },
+    "kind": {
+      "enum": [
+        "execution",
+        "code"
+      ]
+    },
     "execution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "manifestHash"],
+      "required": [
+        "path",
+        "manifestHash"
+      ],
       "properties": {
-        "id": { "type": "string" },
-        "path": { "type": ["string", "null"] },
-        "manifestHash": { "type": "string" },
-        "executionVersion": { "type": "integer", "minimum": 1 }
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manifestHash": {
+          "type": "string"
+        },
+        "executionVersion": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
-    "status": { "enum": ["running", "completed", "failed", "cancelled", "interrupted"] },
-    "input": { "type": "object" },
-    "result": { "type": ["object", "null"] },
-    "error": { "type": ["object", "null"] },
-    "startedAt": { "type": "string" },
-    "endedAt": { "type": "string" },
-    "durationMs": { "type": "number", "minimum": 0 },
-    "plugins": { "type": "object", "additionalProperties": { "type": "string" } },
+    "parentRunId": {
+      "type": "string"
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script",
+        "reads",
+        "access",
+        "hostCalls"
+      ],
+      "properties": {
+        "script": {
+          "type": "string"
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "access": {
+          "enum": [
+            "read",
+            "write",
+            "execute"
+          ]
+        },
+        "hostCalls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "verb",
+              "input",
+              "ok",
+              "size"
+            ],
+            "properties": {
+              "verb": {
+                "enum": [
+                  "retrieve",
+                  "commit",
+                  "execute"
+                ]
+              },
+              "input": {
+                "type": "object"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "errorCode": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "input": {
+      "type": "object"
+    },
+    "result": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "error": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "startedAt": {
+      "type": "string"
+    },
+    "endedAt": {
+      "type": "string"
+    },
+    "durationMs": {
+      "type": "number",
+      "minimum": 0
+    },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "host": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["version", "pid", "mode"],
+      "required": [
+        "version",
+        "pid",
+        "mode"
+      ],
       "properties": {
-        "version": { "type": "string" },
-        "pid": { "type": "integer", "minimum": 1 },
-        "mode": { "enum": ["in-process", "server"] }
+        "version": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mode": {
+          "enum": [
+            "in-process",
+            "server"
+          ]
+        }
       }
     },
-    "clientRequestId": { "type": "string" },
-    "cursor": { "type": "object" },
-    "warnings": { "type": "array" },
+    "clientRequestId": {
+      "type": "string"
+    },
+    "cursor": {
+      "type": "object"
+    },
+    "warnings": {
+      "type": "array"
+    },
     "publishes": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["stepId", "round", "capabilityId", "at", "source", "url", "locator"],
+        "required": [
+          "stepId",
+          "round",
+          "capabilityId",
+          "at",
+          "source",
+          "url",
+          "locator"
+        ],
         "properties": {
-          "stepId": { "type": "string" },
-          "round": { "type": ["integer", "null"] },
-          "capabilityId": { "type": "string" },
-          "at": { "type": "string" },
-          "source": { "type": "object" },
-          "url": { "type": "string" },
-          "locator": { "type": "object", "additionalProperties": { "type": "string" } },
-          "deletedAt": { "type": "string" },
-          "deleteStepId": { "type": "string" }
+          "stepId": {
+            "type": "string"
+          },
+          "round": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "capabilityId": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object"
+          },
+          "url": {
+            "type": "string"
+          },
+          "locator": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "deletedAt": {
+            "type": "string"
+          },
+          "deleteStepId": {
+            "type": "string"
+          }
         }
       }
     },
-    "timing": { "type": "object" }
-  }
+    "timing": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "code"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "code"
+        ],
+        "not": {
+          "required": [
+            "execution"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "execution"
+        ]
+      }
+    }
+  ]
 }

@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto"
-import type { CommitInput, ExecuteInput, OperationResponse, RetrieveInput } from "@executioncontrolprotocol/protocol"
+import type {
+  CodeAccess,
+  CodeHostCall,
+  CommitInput,
+  ExecuteInput,
+  OperationError,
+  OperationResponse,
+  RetrieveInput,
+} from "@executioncontrolprotocol/protocol"
 import {
   getQuickJS,
   type QuickJSContext,
@@ -7,7 +15,7 @@ import {
   type QuickJSRuntime,
   type QuickJSWASMModule,
 } from "quickjs-emscripten"
-import type { CodeAccess, CodeData, CodeHost, CodeHostCall, CodeInput, CodeLimits, CodeOperation } from "./types.js"
+import type { CodeData, CodeHost, CodeInput, CodeLimits, CodeOperation, CodeRunContext } from "./types.js"
 
 /**
  * Default limits. Looser than `core.transform`, because the script reads whole run records.
@@ -219,6 +227,7 @@ async function runScript(
   verbs: Verb[],
   bridge: Bridge,
   unawaitedWrites: { count: number },
+  signal?: AbortSignal,
 ): Promise<OperationResponse<{ value: unknown; warnings: string[] }>> {
   const runtime: QuickJSRuntime = module.newRuntime()
   runtime.setMemoryLimit(limits.memoryBytes)
@@ -231,6 +240,7 @@ async function runScript(
   const rejections: string[] = []
   let interrupted = false
   runtime.setInterruptHandler(() => {
+    if (signal?.aborted) return true
     if (cpuMs + (Date.now() - segmentStart) > limits.timeoutMs) interrupted = true
     return interrupted
   })
@@ -367,7 +377,12 @@ async function runScript(
     const wall = new Promise<"wall">((resolve) => {
       wallTimer = setTimeout(() => resolve("wall"), limits.wallMs)
     })
-    const outcome = await Promise.race([settled, wall])
+    const aborted = new Promise<"aborted">((resolve) => {
+      if (signal?.aborted) resolve("aborted")
+      signal?.addEventListener("abort", () => resolve("aborted"), { once: true })
+    })
+    const outcome = await Promise.race([settled, wall, aborted])
+    if (outcome === "aborted" || signal?.aborted) return refuse("ECP_RUN_CANCELLED", "The code run was cancelled.")
     if (outcome === "wall") {
       return refuse("ECP_CODE_TIMEOUT", `Script did not finish within ${limits.wallMs} ms of wall time.`)
     }
@@ -462,7 +477,7 @@ function accessDenied(host: CodeHost, verb: Verb): OperationResponse<never> | un
  * @category Code mode
  */
 export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits> = {}): CodeOperation {
-  return async (input: CodeInput): Promise<OperationResponse<CodeData>> => {
+  return async (input: CodeInput, context: CodeRunContext = {}): Promise<OperationResponse<CodeData>> => {
     const started = Date.now()
     if (!input || typeof input.script !== "string" || input.script.trim().length === 0) {
       return refuse("ECP_REQUEST_INVALID", "script must be a non-empty string.")
@@ -476,7 +491,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       const problem = checkReadInput(read)
       if (problem) return refuse("ECP_REQUEST_INVALID", problem)
     }
-    const runId = randomUUID()
+    const runId = context.runId ?? randomUUID()
     const hostCalls: CodeHostCall[] = []
     const startedRuns = new Set<string>()
     let executes = 0
@@ -531,11 +546,7 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       if (executes > limits.maxExecutes) throw new Error(`ecp.execute was called more than ${limits.maxExecutes} times.`)
       const remaining = Math.max(1000, limits.wallMs - (Date.now() - started))
       const run = call as ExecuteInput
-      const stamped: ExecuteInput = {
-        ...run,
-        clientRequestId: `code:${runId}:${executes}`,
-        waitTimeoutMs: Math.min(run.waitTimeoutMs ?? remaining, remaining),
-      }
+      const stamped: ExecuteInput = { ...run, waitTimeoutMs: Math.min(run.waitTimeoutMs ?? remaining, remaining) }
       const envelope = await (host.execute as NonNullable<CodeHost["execute"]>)(stamped)
       record(verb, stamped, envelope)
       if (envelope.ok && "runId" in envelope.data) startedRuns.add(envelope.data.runId)
@@ -544,14 +555,12 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
     const cancelStarted = async (): Promise<void> => {
       const execute = host.execute
       if (!execute) return
-      for (let n = 1; n <= executes; n += 1) {
-        try {
-          const found = await host.retrieve({ type: "run", filter: { clientRequestId: `code:${runId}:${n}` } })
-          const items = found.ok && "items" in found.data ? (found.data.items as Array<{ id?: string }>) : []
-          for (const item of items) if (item.id) startedRuns.add(item.id)
-        } catch {
-          // best effort
-        }
+      try {
+        const found = await host.retrieve({ type: "run", filter: { parentRunId: runId }, limit: 100 })
+        const items = found.ok && "items" in found.data ? (found.data.items as Array<{ id?: string; status?: string }>) : []
+        for (const item of items) if (item.id && (item.status === undefined || item.status === "running")) startedRuns.add(item.id)
+      } catch {
+        // best effort
       }
       for (const id of startedRuns) {
         try {
@@ -566,9 +575,10 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       if (executes > 0) await cancelStarted()
       const failed = hostCalls.filter((call) => !call.ok).length
       const lineage =
-        executes > 0 ? ` Runs started carry clientRequestId code:${runId}:<n>; any still running were cancelled.` : ""
+        executes > 0 ? ` Runs it started have parentRunId ${runId}; any still running were cancelled.` : ""
       const note = `Host calls before the failure: ${hostCalls.length}${failed ? ` (${failed} failed)` : ""}; access used: ${used}; ${Date.now() - started} ms elapsed.${lineage}`
-      return { ok: false, error: { ...failure.error, suggestions: [...(failure.error.suggestions ?? []), note] } }
+      const error = { ...failure.error, suggestions: [...(failure.error.suggestions ?? []), note], access: used, hostCalls }
+      return { ok: false, error: error as OperationError }
     }
     try {
       const results: unknown[] = []
@@ -576,7 +586,8 @@ export function createCodeOperation(host: CodeHost, options: Partial<CodeLimits>
       modulePromise ??= getQuickJS()
       const module = await modulePromise
       const unawaitedWrites = { count: 0 }
-      const outcome = await runScript(module, input.script, results, limits, VERBS, bridge, unawaitedWrites)
+      if (context.signal?.aborted) return await withContext(refuse("ECP_RUN_CANCELLED", "The code run was cancelled."))
+      const outcome = await runScript(module, input.script, results, limits, VERBS, bridge, unawaitedWrites, context.signal)
       if (!outcome.ok) return await withContext(outcome)
       if (unawaitedWrites.count > 0) {
         return await withContext(

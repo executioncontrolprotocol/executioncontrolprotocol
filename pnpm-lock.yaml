@@ -171,9 +171,6 @@ importers:
 
   packages/cli:
     dependencies:
-      '@executioncontrolprotocol/code-sandbox':
-        specifier: workspace:*
-        version: link:../code-sandbox
       '@executioncontrolprotocol/engine':
         specifier: workspace:*
         version: link:../engine
@@ -310,9 +307,6 @@ importers:
 
   packages/mcp-relay:
     dependencies:
-      '@executioncontrolprotocol/code-sandbox':
-        specifier: workspace:*
-        version: link:../code-sandbox
       '@executioncontrolprotocol/host':
         specifier: workspace:*
         version: link:../host

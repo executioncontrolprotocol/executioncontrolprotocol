@@ -1,5 +1,6 @@
 import type {
   CapabilityEntry,
+  CodeRunOperations,
   CommitData,
   CommitInput,
   ConfigObject,
@@ -26,6 +27,7 @@ import type {
   WorkingCopyWriteInput,
 } from "@executioncontrolprotocol/protocol"
 import {
+  CodeRunner,
   EditorSchemaFiles,
   ExpressionEngine,
   Formatter,
@@ -88,12 +90,25 @@ export function createOperations(services: ServiceLookup, options: OperationsOpt
   const live = new Map<string, LiveRun>()
   const createRunId = options.createRunId ?? defaultRunId
   const schemaCache: { current?: SchemaCache } = {}
-
-  return {
+  const runCtx: RunContext = { services, options, live, createRunId, schemaCache, operations: undefined as never }
+  const operations: Operations = {
     retrieve: (input) => retrieve(services, input, options),
-    execute: (input) => execute(services, input, options, live, createRunId, schemaCache),
+    execute: (input) => execute(runCtx, input),
     commit: (input) => commit(services, input, schemaCache),
   }
+  runCtx.operations = operations
+  return operations
+}
+
+/** Everything `execute` needs; `parentRunId` is set only for executions a code run starts. */
+interface RunContext {
+  services: ServiceLookup
+  options: OperationsOptions
+  live: Map<string, LiveRun>
+  createRunId: () => string
+  schemaCache: { current?: SchemaCache }
+  operations: Operations
+  parentRunId?: string
 }
 
 async function getHostSchemaSet(
@@ -417,6 +432,8 @@ async function loadRetrievePayload(
         executionId: input.filter?.executionId,
         status: input.filter?.status,
         clientRequestId: input.filter?.clientRequestId,
+        kind: input.filter?.kind,
+        parentRunId: input.filter?.parentRunId,
       },
       limit,
     )
@@ -522,20 +539,15 @@ async function loadRetrievePayload(
   return ok({ type: "formatter", items: items.slice(0, limit), total: items.length })
 }
 
-async function execute(
-  services: ServiceLookup,
-  input: ExecuteInput,
-  options: OperationsOptions,
-  live: Map<string, LiveRun>,
-  createRunId: () => string,
-  schemaCache: { current?: SchemaCache },
-): Promise<OperationResponse<ExecuteData>> {
+async function execute(ctx: RunContext, input: ExecuteInput): Promise<OperationResponse<ExecuteData>> {
+  const { services, options, live, createRunId, schemaCache } = ctx
   try {
-    const modes = [input.execution !== undefined, input.resume !== undefined, input.cancel !== undefined].filter(Boolean)
-    if (modes.length !== 1) return fail("ECP_REQUEST_INVALID", "Pass exactly one of execution, resume, or cancel.")
+    const modes = [input.execution, input.code, input.resume, input.cancel].filter((mode) => mode !== undefined)
+    if (modes.length !== 1) return fail("ECP_REQUEST_INVALID", "Pass exactly one of execution, code, resume, or cancel.")
 
     if (input.cancel) return cancelRun(input.cancel, live)
     if (input.resume) return resumeRun(services, input, options, live, schemaCache)
+    if (input.code !== undefined) return runCode(ctx, input)
 
     const loaded = await loadExecution(services, input.execution!)
     if (!loaded.ok) return loaded
@@ -581,6 +593,7 @@ async function execute(
     if (input.clientRequestId) {
       const existing = await services.get(StorageProvider).runs.list({ clientRequestId: input.clientRequestId }, 1)
       const found = existing[0]
+      if (found?.kind === "code") return ok(codeRunData(found))
       if (found) {
         const detail = await services.get(StorageProvider).runs.get(found.id, ["steps"])
         return ok({
@@ -601,7 +614,7 @@ async function execute(
       }
     }
 
-    return startAndAwait(services, manifest, input, validation, options, live, createRunId, loaded.ref, schemaCache)
+    return startAndAwait(services, manifest, input, validation, options, live, createRunId, loaded.ref, schemaCache, undefined, false, ctx.parentRunId)
   } catch (error) {
     return fromThrown(error)
   }
@@ -635,6 +648,9 @@ async function resumeRun(
   const runId = input.resume!
   const detail = await storage.runs.get(runId, ["state", "steps"])
   if (!detail) return fail("ECP_NOT_FOUND", `Run ${runId} was not found.`)
+  if (detail.kind === "code" || !detail.execution) {
+    return fail("ECP_REQUEST_INVALID", `Run ${runId} is a code run; code runs cannot resume. Run the script again.`)
+  }
   if (detail.status !== "interrupted") {
     return fail("ECP_REQUEST_INVALID", `Run ${runId} has status ${detail.status}; only interrupted runs can resume.`)
   }
@@ -677,6 +693,7 @@ async function startAndAwait(
   schemaCache: { current?: SchemaCache },
   cursor?: RunRecord["cursor"],
   resuming = false,
+  parentRunId?: string,
 ): Promise<OperationResponse<ExecuteData>> {
   const storage = services.get(StorageProvider)
   const plugins = services.get(PluginAdapter)
@@ -690,11 +707,13 @@ async function startAndAwait(
     schema: "@executioncontrolprotocol.run",
     version: "1.0",
     id: runId,
+    kind: "execution",
     execution: {
       path: ref.path,
       id: ref.id,
       manifestHash,
     },
+    ...(parentRunId ? { parentRunId } : {}),
     status: "running",
     input: runInput,
     result: null,
@@ -808,6 +827,102 @@ async function startAndAwait(
     await options.writeTextFile(input.output.path, text)
   }
   return ok(data)
+}
+
+async function runCode(ctx: RunContext, input: ExecuteInput): Promise<OperationResponse<ExecuteData>> {
+  const { services, options, live } = ctx
+  const code = input.code!
+  if (ctx.parentRunId) {
+    return fail("ECP_REQUEST_INVALID", "A code run cannot start another code run; ecp.execute runs stored executions only.")
+  }
+  if (!services.has(CodeRunner)) return fail("ECP_REQUEST_INVALID", "This host does not run code mode scripts.")
+  if (input.mode === "validate") return fail("ECP_REQUEST_INVALID", "mode validate applies to executions, not code.")
+  if (input.input !== undefined) return fail("ECP_REQUEST_INVALID", "input applies to executions; pass data to code with reads.")
+  if (typeof code !== "object" || code === null || typeof code.script !== "string" || code.script.trim() === "") {
+    return fail("ECP_REQUEST_INVALID", "code.script must be a non-empty string.")
+  }
+  if (code.reads !== undefined && !Array.isArray(code.reads)) return fail("ECP_REQUEST_INVALID", "code.reads must be an array.")
+  const storage = services.get(StorageProvider)
+  if (input.clientRequestId) {
+    const found = (await storage.runs.list({ clientRequestId: input.clientRequestId }, 1))[0]
+    if (found?.kind === "code") return ok(codeRunData(found))
+  }
+  const runner = services.get(CodeRunner)
+  if (!runner.available()) {
+    return fail("ECP_CODE_BUSY", "This host is already running its maximum of code mode scripts; wait for one to finish.")
+  }
+  const runId = ctx.createRunId()
+  const record: RunRecord = {
+    schema: "@executioncontrolprotocol.run",
+    version: "1.0",
+    id: runId,
+    kind: "code",
+    code: { script: code.script, reads: code.reads ?? [], access: "read", hostCalls: [] },
+    status: "running",
+    input: {},
+    result: null,
+    error: null,
+    startedAt: new Date().toISOString(),
+    plugins: {},
+    host: { version: VERSION, pid: options.hostPid ?? process.pid, mode: options.settings?.mode ?? "in-process" },
+    ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
+    warnings: [],
+    publishes: [],
+  }
+  const controller = new AbortController()
+  const child: RunContext = { ...ctx, parentRunId: runId }
+  const childOperations: CodeRunOperations = {
+    retrieve: (read) => ctx.operations.retrieve(read),
+    commit: (commitInput) => ctx.operations.commit(commitInput),
+    execute: (executeInput) => execute(child, executeInput),
+  }
+  const started = Date.now()
+  const outcome = runner.run({ runId, code, signal: controller.signal, operations: childOperations })
+  await storage.runs.create(record)
+  const settled = outcome.then(async (result) => {
+    const final: Partial<RunRecord> = {
+      status: result.status,
+      result: result.status === "completed" ? { value: result.value } : null,
+      error: result.error ?? null,
+      endedAt: new Date().toISOString(),
+      durationMs: Date.now() - started,
+      code: { ...record.code!, ...result.code },
+    }
+    await storage.runs.update(runId, final)
+    live.delete(runId)
+    return { ...record, ...final } as RunRecord
+  })
+  const handle = { cancel: () => controller.abort() } as unknown as LiveRun["handle"]
+  live.set(runId, { handle, controller, promise: settled.then(() => undefined) })
+
+  const running = (): OperationResponse<ExecuteData> =>
+    ok({ runId, kind: "code", status: "running", validation: emptyValidation(), steps: [] })
+  if (input.wait === false) return running()
+  const done =
+    input.waitTimeoutMs === undefined
+      ? await settled
+      : await Promise.race([settled, delay(input.waitTimeoutMs).then(() => undefined)])
+  if (!done) return running()
+  const data = codeRunData(done)
+  if (input.output?.path) {
+    if (!options.writeTextFile) return fail("ECP_REQUEST_INVALID", "output.path requires a writeTextFile host option.")
+    await options.writeTextFile(input.output.path, JSON.stringify(data, null, 2))
+  }
+  return ok(data)
+}
+
+function codeRunData(record: RunRecord): ExecuteData {
+  const { access, hostCalls, warnings } = record.code ?? { access: "read" as const, hostCalls: [] }
+  return {
+    runId: record.id,
+    kind: "code",
+    status: record.status,
+    validation: emptyValidation(),
+    ...(record.result ? { result: record.result } : {}),
+    ...(record.error ? { error: record.error } : {}),
+    steps: [],
+    code: { access, hostCalls, ...(warnings ? { warnings } : {}) },
+  }
 }
 
 async function loadExecution(

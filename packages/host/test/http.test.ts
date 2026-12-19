@@ -43,44 +43,67 @@ describe("HttpApiEndpoint", () => {
     baseUrl = host.url!
   }
 
-  it("serves code mode over reads and rejects unauthorized callers", async () => {
+  it("runs code mode through execute as its own code run", async () => {
     await start()
     const client = new HostClient(baseUrl, token)
-    const out = await client.code({
-      script: "return reads[0].data.items.length > 0",
-      reads: [{ type: "capability", limit: 5 }],
+    const out = await client.execute({
+      code: { script: "return reads[0].data.items.length > 0", reads: [{ type: "capability", limit: 5 }] },
     })
-    expect(out).toMatchObject({ ok: true, data: { value: true } })
-    const failed = await client.code({ script: "throw new Error(\"nope\")" })
-    expect(failed).toMatchObject({ ok: false, error: { code: "ECP_CODE_FAILED" } })
-    const bad = await rawRequest({
+    expect(out).toMatchObject({
+      ok: true,
+      data: { kind: "code", status: "completed", result: { value: true }, code: { access: "read" } },
+    })
+    const runId = out.ok && "runId" in out.data ? out.data.runId : ""
+    expect(await client.retrieve({ type: "run", id: runId })).toMatchObject({
+      ok: true,
+      data: { item: { kind: "code", code: { script: "return reads[0].data.items.length > 0", access: "read" } } },
+    })
+    const codeRuns = await client.retrieve({ type: "run", filter: { kind: "code" } })
+    expect(codeRuns.ok && "items" in codeRuns.data ? codeRuns.data.items.map((item) => (item as { id: string }).id) : []).toContain(runId)
+    expect(await client.retrieve({ type: "run", filter: { kind: "execution" } })).toMatchObject({ ok: true, data: { items: [] } })
+
+    const failed = await client.execute({ code: { script: 'throw new Error("nope")' } })
+    expect(failed).toMatchObject({ ok: true, data: { kind: "code", status: "failed", error: { code: "ECP_CODE_FAILED" } } })
+    expect(await client.execute({ code: { script: "" } })).toMatchObject({ ok: false, error: { code: "ECP_REQUEST_INVALID" } })
+    expect(
+      await client.execute({ code: { script: "return 1" }, execution: { id: "x" } } as never),
+    ).toMatchObject({ ok: false, error: { code: "ECP_REQUEST_INVALID" } })
+    expect(await client.execute({ resume: runId })).toMatchObject({ ok: false, error: { code: "ECP_REQUEST_INVALID" } })
+
+    const again = await client.execute({ code: { script: "return 7" }, clientRequestId: "same-code-call" })
+    const repeat = await client.execute({ code: { script: "return 7" }, clientRequestId: "same-code-call" })
+    expect(again.ok && repeat.ok && "runId" in again.data && "runId" in repeat.data && again.data.runId === repeat.data.runId).toBe(true)
+
+    const started = await client.execute({ code: { script: "await new Promise(() => {})" }, wait: false })
+    expect(started).toMatchObject({ ok: true, data: { kind: "code", status: "running" } })
+    const startedId = started.ok && "runId" in started.data ? started.data.runId : ""
+    expect(await client.execute({ cancel: startedId })).toMatchObject({ ok: true, data: { status: "cancelled" } })
+    expect(await client.retrieve({ type: "run", id: startedId })).toMatchObject({ ok: true, data: { item: { status: "cancelled" } } })
+
+    const unauthorized = await rawRequest({
+      baseUrl,
+      method: "POST",
+      path: "/v1/execute",
+      headers: { Host: new URL(baseUrl).host, "Content-Type": "application/json" },
+      body: JSON.stringify({ code: { script: "return 1" } }),
+    })
+    expect(unauthorized.status).toBe(401)
+    const gone = await rawRequest({
       baseUrl,
       method: "POST",
       path: "/v1/code",
-      headers: { Host: new URL(baseUrl).host, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, Host: new URL(baseUrl).host, "Content-Type": "application/json" },
       body: JSON.stringify({ script: "return 1" }),
     })
-    expect(bad.status).toBe(401)
-    const invalid = await rawRequest({
-      baseUrl,
-      method: "POST",
-      path: "/v1/code",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Host: new URL(baseUrl).host,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ script: "" }),
-    })
-    expect(invalid.status).toBe(400)
+    expect(gone.status).toBe(404)
   })
 
-  it("gates code-mode commit and execute behind the host access setting", async () => {
+  it("gates code-mode commit and execute behind the host access setting and links child runs", async () => {
     await start()
-    const refused = await new HostClient(baseUrl, token).code({
-      script: "const c = await ecp.commit({ type: 'execution', action: 'create', object: {} }); return c.ok || c.error.code",
+    const refused = await new HostClient(baseUrl, token).execute({
+      code: { script: "const c = await ecp.commit({ type: 'execution', action: 'create', object: {} }); return c.ok || c.error.code" },
     })
-    expect(refused).toMatchObject({ ok: true, data: { access: "read", value: "ECP_CODE_ACCESS_DISABLED" } })
+    expect(refused).toMatchObject({ ok: true, data: { code: { access: "read" }, result: { value: "ECP_CODE_ACCESS_DISABLED" } } })
     await host?.stop()
     host = await createLocalHost({
       home: await mkdtemp(path.join(os.tmpdir(), "ecp-http-code-")),
@@ -98,10 +121,18 @@ describe("HttpApiEndpoint", () => {
         steps: [{ id: 'echo', uses: '@executioncontrolprotocol/test.echo', input: { value: 'x' }, as: 'out' }] } })
       if (!made.ok) return made.error.code
       const run = await ecp.execute({ execution: { id: made.data.id } })
-      return run.ok ? run.data.status : run.error.code`
-    const done = await client.code({ script })
-    expect(done).toMatchObject({ ok: true, data: { access: "execute", value: "completed" } })
-    if (done.ok) expect(done.data.hostCalls.map((call) => call.verb)).toEqual(["commit", "execute"])
+      const nested = await ecp.execute({ code: { script: 'return 1' } }).catch((error) => error.message)
+      return [run.ok ? run.data.status : run.error.code, nested]`
+    const done = await client.execute({ code: { script } })
+    expect(done).toMatchObject({ ok: true, data: { code: { access: "execute" }, status: "completed" } })
+    if (!done.ok || !("runId" in done.data)) throw new Error("expected a code run")
+    const [childStatus, nested] = (done.data.result as { value: [string, string] }).value
+    expect(childStatus).toBe("completed")
+    expect(nested).toMatch(/stored execution only/)
+    expect(done.data.code?.hostCalls.map((call) => call.verb)).toEqual(["commit", "execute"])
+    const children = await client.retrieve({ type: "run", filter: { parentRunId: done.data.runId } })
+    expect(children).toMatchObject({ ok: true, data: { items: [{ kind: "execution", parentRunId: done.data.runId }] } })
+
     const delayed = await client.commit({
       type: "execution",
       action: "create",
@@ -113,11 +144,11 @@ describe("HttpApiEndpoint", () => {
     })
     const delayId = (delayed as { data: { id: string } }).data.id
     const slow = `return (await ecp.execute({ execution: { id: "${delayId}" } })).ok`
-    const burst = await Promise.all(Array.from({ length: 6 }, () => client.code({ script: slow })))
+    const burst = await Promise.all(Array.from({ length: 6 }, () => client.execute({ code: { script: slow } })))
     const codes = burst.map((out) => (out.ok ? "ok" : out.error.code))
     expect(codes.filter((code) => code === "ECP_CODE_BUSY").length).toBeGreaterThan(0)
     expect(codes.filter((code) => code === "ok").length).toBeGreaterThan(0)
-    expect(await client.code({ script: "return 2" })).toMatchObject({ ok: true, data: { value: 2 } })
+    expect(await client.execute({ code: { script: "return 2" } })).toMatchObject({ ok: true, data: { result: { value: 2 } } })
   })
 
   it("serves retrieve commit execute and rejects unauthorized callers", async () => {
@@ -129,8 +160,8 @@ describe("HttpApiEndpoint", () => {
       const escaped = await client.retrieve({ type, id: "../../outside" })
       expect(escaped, type).toMatchObject({ ok: false, error: { code: "ECP_REQUEST_INVALID" } })
     }
-    const viaCode = await client.code({ script: "return reads[0].ok", reads: [{ type: "config", id: "../../outside" }] })
-    expect(viaCode).not.toMatchObject({ ok: true, data: { value: true } })
+    const viaCode = await client.execute({ code: { script: "return reads[0].ok", reads: [{ type: "config", id: "../../outside" }] } })
+    expect(viaCode).toMatchObject({ ok: true, data: { result: { value: false } } })
     expect((await client.retrieve({ type: "capability", limit: 1 })).ok).toBe(true)
 
     const missing = await rawRequest({

@@ -1,6 +1,9 @@
 import type {
+  CodeAccess,
+  CodeHostCall,
   CommitData,
   CommitInput,
+  ExecuteCode,
   ExecuteData,
   ExecuteInput,
   OperationResponse,
@@ -9,46 +12,28 @@ import type {
 } from "@executioncontrolprotocol/protocol"
 
 /**
- * Code mode access, cumulative: `read` allows `ecp.retrieve`, `write` adds `ecp.commit` (executions only),
- * `execute` adds `ecp.execute` (stored executions only). Set by whoever runs the host, never by the call.
+ * A code mode script and its pre-resolved reads (the `code` field of `execute`).
  * @category Code mode
  */
-export type CodeAccess = "read" | "write" | "execute"
+export type CodeInput = ExecuteCode
 
 /**
- * Input of the `code` tool.
+ * Run identity and cancellation for one script.
  * @category Code mode
  */
-export interface CodeInput {
-  /** JavaScript function body. Sees a frozen `reads` array and returns a JSON value. */
-  script: string
-  /** `retrieve` inputs resolved before the script starts. */
-  reads?: RetrieveInput[]
+export interface CodeRunContext {
+  /** Run id; executions the script starts record it as their parent. Random when absent. */
+  runId?: string
+  /** Aborts the script and cancels executions it started. */
+  signal?: AbortSignal
 }
 
 /**
- * One host call a code run made on the script's behalf.
- * @category Code mode
- */
-export interface CodeHostCall {
-  /** Operation verb. */
-  verb: "retrieve" | "commit" | "execute"
-  /** The arguments the host used. */
-  input: RetrieveInput | CommitInput | ExecuteInput
-  /** Whether the operation succeeded. */
-  ok: boolean
-  /** Error code when `ok` is false. */
-  errorCode?: string
-  /** JSON size of the result in characters. */
-  size: number
-}
-
-/**
- * Result data of the `code` tool.
+ * Result data of one script.
  * @category Code mode
  */
 export interface CodeData {
-  /** Id of this code run. Executions it started carry `clientRequestId` `code:<runId>:<n>`. */
+  /** Id of this code run. */
   runId: string
   /** Highest access the script used: `read`, `write` (committed) or `execute` (started executions). */
   access: CodeAccess
@@ -58,7 +43,7 @@ export interface CodeData {
   hostCalls: CodeHostCall[]
   /** Problems that did not fail the run, such as `ecp.retrieve` calls that were never awaited. */
   warnings?: string[]
-  /** Wall time of the whole call in milliseconds. */
+  /** Wall time of the whole script in milliseconds. */
   durationMs: number
 }
 
@@ -71,7 +56,7 @@ export interface CodeLimits {
   timeoutMs: number
   /** Wall-clock cap for the whole script, including awaited host calls and the runs it waits for. */
   wallMs: number
-  /** Maximum number of `ecp.retrieve` calls from inside the script. */
+  /** Maximum number of `ecp` calls from inside the script. */
   maxHostCalls: number
   /** Runtime memory cap in bytes. */
   memoryBytes: number
@@ -86,10 +71,10 @@ export interface CodeLimits {
 }
 
 /**
- * The `code` operation: validates input, resolves reads, runs the sandbox.
+ * Runs one script. Failures carry `access` and `hostCalls` on the error.
  * @category Code mode
  */
-export type CodeOperation = (input: CodeInput) => Promise<OperationResponse<CodeData>>
+export type CodeOperation = (input: CodeInput, context?: CodeRunContext) => Promise<OperationResponse<CodeData>>
 
 /**
  * The retrieve function behind `ecp.retrieve`.

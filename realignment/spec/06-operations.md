@@ -28,7 +28,8 @@ interface RetrieveInput {
   type: "capability" | "execution" | "config" | "run" | "plugin" | "formatter" | "schema"
   id?: string                       // one item, full detail
   query?: string                    // search (capability, execution, config); case-insensitive
-  filter?: { plugin?: string; executionId?: string; status?: RunStatus; clientRequestId?: string; dir?: string }
+  filter?: { plugin?: string; executionId?: string; status?: RunStatus; clientRequestId?: string; dir?: string;
+             kind?: "execution" | "code"; parentRunId?: string }   // kind and parentRunId: runs only
   include?: Array<"steps" | "events" | "manifest" | "state" | "document" | "scripts">
   limit?: number                    // default 10, max 100
   format?: string                   // formatter id; default "@executioncontrolprotocol/formatters.json"
@@ -65,7 +66,8 @@ type RetrieveOutput =
   first).
 - Config item = the stored config object (references only).
 - Run item = run record; `include: ["steps"]` adds step records, `["events"]` the events,
-  `["state"]` the latest state.
+  `["state"]` the latest state. Run lists hold both kinds; `filter.kind` narrows to `execution` or
+  `code` runs, and `filter.parentRunId` lists the executions one code run started.
 - Plugin item = `{ package, id, version, source: "user" | "link" | "core", capabilities: [ids], loaded: boolean, manifestOk: boolean, issues? }`.
 - Formatter items = `{ id, mediaType, default }`.
 - Schema item = one object `{ id: "root" | <pluginId>, path, bytes, document? }` (type `schema` only).
@@ -88,24 +90,38 @@ by id. Results with score 0 are dropped. Deterministic; no embeddings in the MVP
 ```ts
 interface ExecuteInput {
   execution?: ExecutionManifest | { id: string } | { path: string } | { id: string; patch: PatchOp[] }
+  code?: { script: string; reads?: RetrieveInput[] }   // code mode: run a script as a code run
   input?: Record<string, unknown>    // run input, validated against execution.accepts
   mode?: "run" | "validate"          // default "run"
   wait?: boolean                     // default true
   waitTimeoutMs?: number             // default 120000 for MCP/HTTP, unlimited for CLI
   output?: { path: string }          // write the full run result to a file; respond with a summary
   clientRequestId?: string           // set by relay/CLI; dedup and recovery (09)
-  resume?: string                    // runId; mutually exclusive with execution/cancel
-  cancel?: string                    // runId; mutually exclusive with execution/resume
+  resume?: string                    // runId of an interrupted execution run
+  cancel?: string                    // runId of any running run
 }
 type ExecuteOutput =
   | { validation: ValidationResult }                                          // mode "validate"
-  | { runId: string; status: RunStatus; validation: ValidationResult;
+  | { runId: string; kind?: "code"; status: RunStatus; validation: ValidationResult;
       result?: Record<string, unknown>; error?: ValidationIssue;
       steps: Array<{ nodeId: string; round?: number; status: StepStatus; durationMs?: number }>;
-      warnings?: ValidationIssue[] }                                          // run
+      warnings?: ValidationIssue[];
+      code?: { access: "read" | "write" | "execute"; hostCalls: CodeHostCall[]; warnings?: string[] } }   // run
 ```
 
-- Exactly one of `execution`, `resume`, `cancel`.
+- Exactly one of `execution`, `code`, `resume`, `cancel`.
+- **Code mode** (`realignment/code-mode.md`): `code` runs a QuickJS script as its own **code run**
+  (run kind `code`, no manifest, no steps). The host resolves `code.reads` first; the script is an
+  async function body that returns a JSON value, delivered as `result.value`. Scripts call
+  `ecp.retrieve`, `ecp.commit` (executions only) and `ecp.execute` (stored executions by id only);
+  the host setting `code.access` (09) decides which work. Executions a script starts record the code
+  run as `parentRunId`. A script failure is a run with `status: "failed"` and an `error`
+  (`ECP_CODE_FAILED`, `ECP_CODE_TIMEOUT`, `ECP_CODE_RESULT_INVALID`); `wait`, `waitTimeoutMs`,
+  `clientRequestId`, `output` and `cancel` behave as for executions. `mode: "validate"` and `input`
+  are `ECP_REQUEST_INVALID` with `code`; `resume` of a code run is `ECP_REQUEST_INVALID`. A host
+  with no code runner, or a `code` request from inside a code run, is `ECP_REQUEST_INVALID`. Too
+  many scripts at once is `ECP_CODE_BUSY`. Nothing inside an execution (step, capability,
+  `core.transform`, expression) can reach code mode: handlers have no access to operations.
 - `path`: absolute, or relative to the caller's working directory (the CLI and relay resolve it
   to absolute before sending). Must end with `.ecp.json`. `{ path }` runs the working copy as it
   is on disk, with its scripts read from its folder (02); nothing is saved. `{ id }` runs the
@@ -218,11 +234,11 @@ JSON object). Unknown id → `ECP_PATCH_INVALID`. A patch that fails to apply �
 | `ECP_EXPR_RESULT_INVALID` | Non-boolean in a control position, or non-JSON value | — (in run) | 1 |
 | `ECP_SCRIPT_FAILED` | Transform script threw or exceeded memory | — (in run) | 1 |
 | `ECP_SCRIPT_TIMEOUT` | Transform script exceeded 1000 ms | — (in run) | 1 |
-| `ECP_CODE_FAILED` | Code mode script threw, or its reads could not be resolved (tool layer only, never in a run) | 422 | 1 |
-| `ECP_CODE_TIMEOUT` | Code mode script exceeded its time budget | 422 | 1 |
-| `ECP_CODE_RESULT_INVALID` | Code mode script result is not JSON or exceeds the size cap | 422 | 1 |
-| `ECP_CODE_ACCESS_DISABLED` | A code mode script called `ecp.commit` or `ecp.execute` beyond the host's `code.access` setting, or on a surface that cannot commit or execute; returned inside the script (tool layer only) | 403 | 1 |
-| `ECP_CODE_BUSY` | The host is already running its maximum of concurrent code mode scripts (4) | 429 | 1 |
+| `ECP_CODE_FAILED` | Code run: the script threw, broke a code mode rule, or left a write unawaited | — (in run) | 1 |
+| `ECP_CODE_TIMEOUT` | Code run: the script exceeded its CPU or wall-clock budget | — (in run) | 1 |
+| `ECP_CODE_RESULT_INVALID` | Code run: the returned value is missing, not JSON, or over the size cap | — (in run) | 1 |
+| `ECP_CODE_ACCESS_DISABLED` | A code run's `ecp.commit` or `ecp.execute` goes beyond the host's `code.access` setting; returned to the script as that call's result | — (in script) | 1 |
+| `ECP_CODE_BUSY` | `execute` with `code` while the host already runs its maximum of code runs (4) | 429 | 1 |
 | `ECP_PLUGIN_LOAD_FAILED` | Plugin module failed to import or has no handler | — (in run) | 1 |
 | `ECP_PROVIDER_ERROR` | Upstream provider (HTTP / cloud SDK) returned an error | — (in run) | 1 |
 | `ECP_RUN_CANCELLED` | Run ended by cancel | — (in run) | 1 |

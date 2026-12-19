@@ -1,16 +1,18 @@
 /**
- * Code mode: a tool-layer sandbox for agent-written JavaScript. Executions never import this package.
+ * Code mode: a tool-layer sandbox for agent-written JavaScript, reached through `execute({ code })`.
+ * Executions never import this package.
  * @category Code mode
  */
 export { createCodeOperation, DEFAULT_CODE_LIMITS } from "./sandbox.js"
+export { CodeSandboxRunner } from "./runner.js"
+export type { CodeRunnerOptions } from "./runner.js"
 export type {
-  CodeAccess,
   CodeData,
   CodeHost,
-  CodeHostCall,
   CodeInput,
   CodeLimits,
   CodeOperation,
+  CodeRunContext,
   CommitFn,
   ExecuteFn,
   RetrieveFn,

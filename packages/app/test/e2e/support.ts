@@ -43,7 +43,7 @@ export interface AppE2eHarness {
  * Start a server host with `plugin-test` and write App fixtures under a temp dir.
  * @category App
  */
-export async function startAppHarness(): Promise<AppE2eHarness> {
+export async function startAppHarness(options: { codeAccess?: "read" | "write" | "execute" } = {}): Promise<AppE2eHarness> {
   const home = await mkdtemp(path.join(os.tmpdir(), "ecp-app-e2e-home-"))
   const workDir = await mkdtemp(path.join(os.tmpdir(), "ecp-app-e2e-work-"))
   const token = generateHostToken()
@@ -185,6 +185,7 @@ export async function startAppHarness(): Promise<AppE2eHarness> {
     token,
     extraPlugins: [pluginTestRoot, pluginCoreRoot],
     appRoot: appWebRoot,
+    ...(options.codeAccess ? { codeAccess: options.codeAccess } : {}),
   })
 
   return {

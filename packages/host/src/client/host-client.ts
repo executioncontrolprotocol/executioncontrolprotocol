@@ -1,4 +1,3 @@
-import type { CodeData, CodeInput } from "@executioncontrolprotocol/code-sandbox"
 import type {
   CommitData,
   CommitInput,
@@ -36,11 +35,6 @@ export class HostClient {
   /** `POST /v1/commit`. */
   commit(input: CommitInput): Promise<OperationResponse<CommitData>> {
     return this.post("/v1/commit", input)
-  }
-
-  /** `POST /v1/code`. Tool-layer code mode; not part of executions. */
-  code(input: CodeInput): Promise<OperationResponse<CodeData>> {
-    return this.post("/v1/code", input)
   }
 
   /** `POST /v1/admin/drain`. */
